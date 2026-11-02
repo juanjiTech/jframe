@@ -121,3 +121,6 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20250707201910-8d1bb00bc6a7 // indirect
 	gorm.io/driver/clickhouse v0.7.0 // indirect
 )
+
+// CVE-2026-98432：Linux 上不要默认创建 MPTCP 监听。
+godebug multipathtcp=0
