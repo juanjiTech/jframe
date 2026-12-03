@@ -1,0 +1,138 @@
+// Package mcp 是安全风控的 MCP 服务端模块：以 StreamableHTTP 暴露风控工具，
+// 供 Claude Code 等客户端通过 HTTP 接入。工具实现见 handler 包，数据来自 secRiskDatasource 模块。
+package mcp
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/juanjiTech/jframe/core/kernel"
+	"github.com/juanjiTech/jframe/mod/mcp/handler"
+	"github.com/juanjiTech/jframe/mod/secRiskDatasource/api"
+	"github.com/juanjiTech/jin"
+	"github.com/juanjiTech/jin/render"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+var _ kernel.Module = (*Mod)(nil)
+
+const (
+	serverName    = "sec-risk-mcp"
+	serverVersion = "v1.0.0"
+)
+
+type Mod struct {
+	kernel.UnimplementedModule // 请为所有Module引入UnimplementedModule
+	config                     Config
+	server                     *mcp.Server
+	auth                       *handler.Auth
+	ds                         *api.Datasource
+}
+
+// Config 为模块配置，对应 config.yaml 中的 mcp 段。
+type Config struct {
+	// Tokens 为 Authorization 头的 token → 调用者用户名映射；token 由管理员分发，不在代码中保存。
+	Tokens map[string]string `yaml:"tokens" mapstructure:"tokens"`
+	// AllowAnonymous 为 true 时未认证请求按 anonymous 用户处理，仅建议本地开发使用。
+	AllowAnonymous bool `yaml:"allowAnonymous" mapstructure:"allowAnonymous"`
+	// ZTSecret 为 Zero Trust 网关注入的 X-Zt-Authorization JWT 的验签密钥（HS256）。
+	// 配置后，验签通过且带用户名的网关身份优先于静态 token；为空时不启用。
+	ZTSecret string `yaml:"ztSecret" mapstructure:"ztSecret"`
+	// ZTUsernameClaim 为 ZT JWT 中用户名的 claim，默认 username。
+	ZTUsernameClaim string `yaml:"ztUsernameClaim" mapstructure:"ztUsernameClaim"`
+	// OAuth 为 MCP OAuth 授权服务配置：Zero Trust 登录后签发 access token，支持 Claude Code 的 localhost 回调。
+	OAuth handler.OAuthConfig `yaml:"oauth" mapstructure:"oauth"`
+}
+
+// Name 返回模块名，必须唯一且不可更改
+func (m *Mod) Name() string {
+	return "mcp"
+}
+
+// Config 返回模块级别配置结构体指针
+func (m *Mod) Config() any {
+	return &m.config
+}
+
+// Init 创建 MCP Server 并注册到内核。
+func (m *Mod) Init(h *kernel.Hub) error {
+	m.server = mcp.NewServer(&mcp.Implementation{
+		Name: serverName, Version: serverVersion,
+		Title: "安全风控 MCP",
+	}, nil)
+	h.Map(&m.server)
+	return nil
+}
+
+// Load 加载 HTTP 引擎与数据源，注册中间件、工具与 HTTP 路由。
+func (m *Mod) Load(h *kernel.Hub) error {
+	var http *jin.Engine
+	if err := h.Load(&http); err != nil {
+		return err
+	}
+	var ds *api.Datasource
+	if err := h.Load(&ds); err != nil {
+		return err
+	}
+	m.ds = ds
+	m.auth = &handler.Auth{
+		Tokens:          m.config.Tokens,
+		AllowAnonymous:  m.config.AllowAnonymous,
+		ZTSecret:        m.config.ZTSecret,
+		ZTUsernameClaim: m.config.ZTUsernameClaim,
+	}
+	if len(m.auth.Tokens) == 0 && !m.auth.AllowAnonymous && m.auth.ZTSecret == "" && !m.config.OAuth.Enabled {
+		h.Log.Warn("mcp.tokens is empty, allowAnonymous is false, ztSecret is empty and oauth is disabled: all MCP requests will be rejected")
+	}
+
+	log := h.Log.Named("mcp")
+	if m.config.OAuth.Enabled {
+		if m.config.OAuth.Issuer == "" || m.config.OAuth.SigningKey == "" {
+			return errors.New("mcp.oauth.issuer and mcp.oauth.signingKey are required when mcp.oauth.enabled is true")
+		}
+		m.auth.AccessTokenKey = m.config.OAuth.SigningKey
+		m.auth.ResourceMetadataURL = strings.TrimSuffix(m.config.OAuth.Issuer, "/") + "/.well-known/oauth-protected-resource"
+		oauth := handler.NewOAuthServer(m.auth, m.config.OAuth, log)
+		http.GET("/.well-known/oauth-protected-resource", oauth.ProtectedResourceMetadata)
+		http.GET("/.well-known/oauth-protected-resource/ai/mcp", oauth.ProtectedResourceMetadata)
+		http.GET("/.well-known/oauth-authorization-server", oauth.AuthorizationServerMetadata)
+		http.POST("/oauth/register", oauth.Register)
+		http.GET("/oauth/authorize", oauth.Authorize)
+		http.POST("/oauth/token", oauth.Token)
+		log.Infow("MCP OAuth enabled", "issuer", m.config.OAuth.Issuer, "resource", m.config.OAuth.Issuer+"/ai/mcp")
+	}
+	m.server.AddReceivingMiddleware(handler.MiddlewareChain(log, m.auth))
+	LoadTool(m.server, &MCPToolDependency{DS: ds, Log: log})
+
+	http.Any("/ai/mcp", m.auth.HTTPMiddleware(), newStreamableHTTPHandler(m.server).ServeHTTP)
+	http.GET("/ai/mcp/status", m.status)
+	return nil
+}
+
+// newStreamableHTTPHandler 把 MCP Server 暴露为 StreamableHTTP。请求响应使用 JSON，避免 SSE 单行大小限制。
+func newStreamableHTTPHandler(server *mcp.Server) *mcp.StreamableHTTPHandler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true})
+}
+
+type statusResponse struct {
+	Name        string                `json:"name"`
+	Version     string                `json:"version"`
+	User        string                `json:"user"`
+	Tools       []string              `json:"tools"`
+	Datasources []api.ConnectorStatus `json:"datasources"`
+	Flow        api.FlowStatus        `json:"flow"`
+}
+
+// status 返回服务名、已注册工具、各数据源连接配置的加载状态（不含凭据）与流程控制状态，用于部署后自检。
+func (m *Mod) status(c *jin.Context) {
+	user, ok := m.auth.User(c.Request.Header.Get("Authorization"), c.Request.Header.Get("X-Zt-Authorization"))
+	if !ok {
+		m.auth.RejectUnauthorized(c)
+		return
+	}
+	_ = render.WriteJSON(c.Writer, statusResponse{
+		Name: serverName, Version: serverVersion, User: user,
+		Tools: ToolNames, Datasources: m.ds.Status(), Flow: m.ds.FlowStatus(),
+	})
+}
