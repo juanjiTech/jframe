@@ -138,12 +138,8 @@ Map / Load 基本用法与**共享类型一览表**见 [DI 参考](di-reference.
 ## Docker
 
 ```bash
-docker build -t jframe .
+docker build --build-arg GOPROXY=https://goproxy.baidu-int.com,direct -t sec-risk .
 docker compose up -d
 ```
 
-本地开发依赖（Redis + MySQL）：
-
-```bash
-docker compose -f docker-compose-dev.yml up -d
-```
+本仓库（sec-risk）没有启用 myDB / rds 模块，因此不再提供 `docker-compose-dev.yml`；启用这些模块做本地开发时自行启动 Redis / MySQL 容器。

@@ -1,36 +1,72 @@
+# 安全风控 MCP 服务（sec-risk）配置示例
+# 启动: ./sec-risk server -c ./config.yaml
+
+# HTTP 端口（cmux 同时承载 HTTP 与 gRPC）
 Port: "8080"
 Log:
     LogPath: "./latest.log"
-    CLS:
-        Endpoint: ""
-        AccessKey: ""
-        AccessToken: ""
-        TopicID: ""
+    # 日志级别：debug / info / warn / error；同时输出到 stdout 与 LogPath
+    Level: "info"
 SentryDsn: ""
-B2:
-    BucketKeyID: ""
-    BucketKey: ""
-    BucketName: ""
-MySQL:
-    Addr: "localhost"
-    Port: "3306"
-    User: "root"
-    Password: "123456"
-    Database: "jframe"
-    UseTLS: false
-    Debug: false
-Pyroscope:
-    ApplicationName: ""
-    ServerAddress: ""
-    BasicAuthUser: ""
-    BasicAuthPass: ""
-    TenantID: ""
-Redis:
-    Addr: "localhost"
-    Port: "6379"
-    Password: ""
-    Db: 0
-Uptrace:
-    ServiceName: ""
-    ServiceVersion: ""
-    DSN: ""
+
+mcp:
+    # Authorization 头的 token → 调用者用户名。客户端请求头: Authorization: <token>（可带 Bearer 前缀）
+    # token 由管理员分发，不要写进代码或提交到仓库
+    tokens:
+        "replace-with-a-random-token": "your-name"
+    # 为 true 时未认证请求按 anonymous 用户处理，仅建议本地开发使用
+    allowAnonymous: false
+    # Zero Trust 网关注入身份：X-Zt-Authorization JWT 的验签密钥（HS256）。
+    # 配置后验签通过且带用户名的网关身份优先于静态 token，用于记录“谁调用了什么”；
+    # 网关会覆盖客户端自带的同名头。密钥从 ZT 控制台获取，不要提交到仓库。
+    ztSecret: ""
+    # ZT JWT 中用户名的 claim，默认 username
+    ztUsernameClaim: "username"
+    # MCP OAuth（可选）：用户经 Zero Trust 登录后，本服务签发 access token 并 302 回客户端的
+    # localhost 回调（Claude Code 的 /callback），客户端无需手工配置 token。
+    # 注意：Zero Trust 路由必须放行 /.well-known/oauth-*、/oauth/register、/oauth/token；
+    #       /oauth/authorize 保持受 ZT 保护（用户在那里完成登录，网关注入 X-Zt-Authorization）。
+    oauth:
+        # 为 true 时启用 OAuth 授权服务
+        enabled: false
+        # 本服务对外地址（MCP URL 的 origin），用于元数据与 token 的 iss
+        issuer: "https://risk-control.n.baidu-int.com"
+        # 签发 access token 的 HS256 密钥；启用时必填。生成：openssl rand -hex 32
+        # 不要提交到仓库
+        signingKey: ""
+        # access token 有效期（秒），默认 3600
+        accessTokenTTLSeconds: 3600
+        # 授权码有效期（秒），默认 60
+        codeTTLSeconds: 60
+
+secRiskDatasource:
+    # 溯源平台 API key（请求头 X-Sfp-Token），用于读取数据管理中 api.* / redis.* 数据源的连接配置（含 ak/sk）
+    # 启动时不校验，首次调用时读取；为空时全部数据源不可用
+    suyuanApiKey: "replace-with-suyuan-api-key"
+    # 溯源平台 API 地址，默认 http://10.11.107.218/api
+    suyuanBaseUrl: ""
+    # 单个数据源请求的超时（毫秒），默认 10000
+    timeoutMs: 10000
+    # noah 解析 BNS 实例的接口地址，默认 http://bns.noah.baidu.com/webfoot/index.php?r=webfoot/ApiInstanceInfo&serviceName=
+    bnsResolveUrl: ""
+    # 账号“私信危险用户”查询接口（不在数据管理中），默认 http://huangzheng01.bcc-szzj.baidu.com/hz/check_sixin_danger_user_multi.php
+    sixinUrl: ""
+    # 流程控制：限制同时发往上游数据源的请求数，超出的请求排队（按工具调用轮转分配名额），而不是一次全部打给风控服务
+    flow:
+        # 全部数据源合计的最大并发请求数，默认 64
+        maxConcurrency: 64
+        # 单个数据源的最大并发请求数，默认 8
+        perDatasource: 8
+        # 按数据源覆盖并发上限（数据管理中的 ID，或 sixin_danger_user）；未列出的用 perDatasource
+        datasources: {}
+        # ds_a: 4
+        # sixin_danger_user: 2
+        # 请求排队的最长时间（毫秒），默认 30000；超时的请求不发给上游，该数据源计入 query_errors
+        queueTimeoutMs: 30000
+    devicePortrait:
+        # 是否启用昊天镜设备画像（PEGA Redis）查询，默认启用；Redis 不可用时只影响该数据源
+        enabled: true
+        # 以下三项覆盖数据管理中的 Redis 连接信息（仅在 addr 非空时生效），一般留空
+        addr: ""
+        password: ""
+        # db: 0
