@@ -1,13 +1,21 @@
-version: '3'
-
 services:
-  template-main:
+  sec-risk:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: template-main
-    #    restart: always
+      # 内网构建时取消注释并按需修改代理
+      # args:
+      #   GOPROXY: https://goproxy.baidu-int.com,direct
+    image: sec-risk
+    container_name: sec-risk
+    restart: unless-stopped
     volumes:
       - ./config:/Serve/config
     ports:
       - "19080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

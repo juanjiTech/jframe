@@ -1,0 +1,9 @@
+# 构建上下文排除项：避免把凭据、VCS 历史与本地产物打进镜像
+.git
+.idea
+.DS_Store
+config.yaml
+config/
+*.log
+sec-risk
+jframe

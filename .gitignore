@@ -3,3 +3,9 @@
 
 config.yaml
 *.log
+
+# 本地构建产物
+/sec-risk
+/jframe
+# 本地归档（可能含 config/日志）
+/archive.zip
