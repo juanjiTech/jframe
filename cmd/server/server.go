@@ -17,14 +17,25 @@ import (
 	"github.com/soheilhy/cmux"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 var (
 	configPath string
-	StartCmd   = &cobra.Command{
+	// logLevels 为配置项 log.level 的取值。
+	logLevels = map[string]zapcore.Level{
+		"debug": zap.DebugLevel,
+		"info":  zap.InfoLevel,
+		"warn":  zap.WarnLevel,
+		"error": zap.ErrorLevel,
+		"panic": zap.PanicLevel,
+		"fatal": zap.FatalLevel,
+	}
+	StartCmd = &cobra.Command{
 		Use:     "server",
 		Short:   "Start server",
-		Example: "jframe server -c ./config.yaml",
+		Example: "sec-risk server -c ./config.yaml",
 		Run: func(cmd *cobra.Command, args []string) {
 			log := logx.NameSpace("cmd.server")
 			log.Info("loading config...")
@@ -40,6 +51,14 @@ var (
 			}
 			log.Info("loading config complete")
 
+			// 初始化全局 zap logger：之后所有模块日志才会输出，启动阶段的 panic 也能被记录
+			logx.PreInit()
+			level, ok := logLevels[conf.Get().Log.Level]
+			if !ok {
+				level = zap.DebugLevel
+			}
+			logx.Init(level)
+
 			log.Info("init dep...")
 			if conf.Get().SentryDsn != "" {
 				sentry.Init()
@@ -47,6 +66,8 @@ var (
 			defer func() {
 				if err := recover(); err != nil {
 					log.Errorw("panic", "error", err)
+					// 启动失败必须以非零码退出，否则编排系统（如 docker restart=on-failure）不会重启
+					os.Exit(1)
 				}
 			}()
 			log.Info("init dep complete")
