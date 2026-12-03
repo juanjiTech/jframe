@@ -18,7 +18,7 @@ var (
 	StartCmd   = &cobra.Command{
 		Use:     "config",
 		Short:   "Generate config file",
-		Example: "jframe config -p ./config.yaml -f",
+		Example: "sec-risk config -p ./config.yaml -f",
 		Run: func(cmd *cobra.Command, args []string) {
 			fmt.Println("Generating config...")
 			err := GenYamlConfig(configPath, forceGen)

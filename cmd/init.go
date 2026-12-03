@@ -9,10 +9,10 @@ import (
 )
 
 var rootCmd = &cobra.Command{
-	Use:          "jframe",
+	Use:          "sec-risk",
 	SilenceUsage: true,
-	Short:        "jframe is an AI-friendly Golang framework for server and desktop development with quality control",
-	Example:      "jframe server -c ./config.yaml",
+	Short:        "sec-risk 是安全风控 MCP 服务：内容安全（URL）、号码、账号、设备、IP 五类风险查询，基于 jframe 框架",
+	Example:      "sec-risk server -c ./config.yaml",
 }
 
 func init() {
