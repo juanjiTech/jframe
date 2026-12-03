@@ -1,0 +1,16 @@
+{
+  "name": "sec-risk",
+  "description": "安全风控（sec-risk）插件的发布市场：基于 jframe 的安全风控 MCP 服务及其 Claude Code 插件",
+  "owner": {
+    "name": "SkySight xteam"
+  },
+  "plugins": [
+    {
+      "name": "sec-risk-mcp",
+      "source": "./plugin/sec-risk-mcp",
+      "description": "安全风控 MCP：内容安全（URL）、号码、账号、设备、IP 五类风险查询工具与对应 skill",
+      "category": "security",
+      "tags": ["sec-risk", "风控", "mcp"]
+    }
+  ]
+}

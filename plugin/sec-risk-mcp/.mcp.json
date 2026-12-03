@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "sec-risk": {
+      "type": "http",
+      "url": "${user_config.url}",
+      "headers": {
+        "Authorization": "${user_config.token}"
+      }
+    }
+  }
+}

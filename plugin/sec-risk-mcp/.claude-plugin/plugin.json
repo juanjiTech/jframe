@@ -1,0 +1,27 @@
+{
+  "name": "sec-risk-mcp",
+  "displayName": "安全风控 MCP",
+  "version": "0.1.0",
+  "description": "百度内部安全风控 MCP：内容安全（URL 安全分析）、号码安全、账号风险、设备风险、IP 风险五类查询，数据来自溯源平台“数据管理”。启用时需填写 sec-risk 服务地址与访问 token。",
+  "author": {
+    "name": "SkySight xteam"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["sec-risk", "风控", "mcp", "url-safety", "phone", "account", "device", "ip"],
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "sec-risk MCP 服务地址",
+      "description": "sec-risk 服务的 StreamableHTTP 端点，默认本机 8080 端口",
+      "required": true,
+      "default": "http://127.0.0.1:8080/ai/mcp"
+    },
+    "token": {
+      "type": "string",
+      "title": "访问 token",
+      "description": "服务端 config.yaml 中 mcp.tokens 配置的 token（请求头 Authorization），由管理员分发",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}
