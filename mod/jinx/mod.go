@@ -58,10 +58,9 @@ func (m *Mod) Load(hub *kernel.Hub) error {
 	if hub.Load(&jinE) != nil {
 		return errors.New("can't load jin.Engine from kernel")
 	}
-	return nil
-}
 
-func (m *Mod) Start(hub *kernel.Hub) error {
+	// 在 Load（同步阶段）注册 cmux 匹配器：cmux 要求所有 Match 都先于 Serve，
+	// 而 Start 是各模块并发执行的，若放到 Start 里会与 server 的 tcpMux.Serve() 竞争。
 	var tcpMux cmux.CMux
 	err := hub.Load(&tcpMux)
 	if err != nil {
@@ -96,8 +95,11 @@ func (m *Mod) Start(hub *kernel.Hub) error {
 			),
 		}
 	}
+	return nil
+}
 
-	if err := m.httpSrv.Serve(httpL); err != nil && !errors.Is(err, http.ErrServerClosed) {
+func (m *Mod) Start(hub *kernel.Hub) error {
+	if err := m.httpSrv.Serve(m.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		hub.Log.Infow("failed to start to listen and serve", "error", err)
 	}
 	return nil
