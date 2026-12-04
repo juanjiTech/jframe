@@ -12,9 +12,9 @@
 |---|---|---|---|
 | `url-safety-check` 内容安全（URL 安全分析） | `url`：一个 URL 或域名 | `normal` 库内安全 / `risk` 不安全 / `unknown` 不在库中 | `api.bsb_url_check`（百度网址安全中心） |
 | `phone-risk-query` 号码安全 | `phone`：一个手机号或座机号 | `risk` / `normal` / `unknown` | `api.risk_intel_mobile_risk`（联天号码情报）、`api.sec_risk_haoma` |
-| `account-risk-query` 账号风险 | `uid`：一个百度账号 UID | `highrisk` 私信危险用户 / `risk` / `normal` / `unknown` | 私信危险用户名单（`sixinUrl`）、`api.account_profile_whitelist`、`api.risk_passid_tags`、`api.htj_info_list`、`api.pass_majiahao`、`api.pass_blankuser_tag`、`api.htj_ymg_hit_history` |
+| `account-risk-query` 账号风险 | `uid`：一个百度账号 UID | `highrisk` 私信危险用户 / `risk` / `normal` / `unknown` | 私信危险用户名单（`sixinUrl`）、`api.account_profile_whitelist`、`api.risk_passid_tags`、`api.htj_info_list`、`api.pass_majiahao`、`api.pass_blankuser_tag`（不查 `api.htj_ymg_hit_history`：那是账号的请求记录） |
 | `device-risk-query` 设备风险 | `cuid`：一个设备 CUID | `highrisk` 实时风险因子命中 / `risk` 昊天镜黑名单 / `normal` / `unknown` | `api.haotianjing`（昊天镜实时风险因子）、`api.htj_info_list` |
-| `ip-risk-query` IP 风险 | `ip`：一个 IPv4 / IPv6 地址 | `risk` / `normal` / `unknown` | `api.ip_info_basic`、`api.get_ip_address`、`api.ip_info_risk`、`api.ip_info_high`、`api.htj_ymg_hit_history` |
+| `ip-risk-query` IP 风险 | `ip`：一个 IPv4 / IPv6 地址 | `risk` / `normal` / `unknown` | `api.ip_info_basic`、`api.get_ip_address`、`api.ip_info_risk`、`api.ip_info_high`（不查 `api.htj_ymg_hit_history`：按 IP 查到的是用户请求记录） |
 
 另有 `ping` 用于连接测试。
 

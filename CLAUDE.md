@@ -66,7 +66,7 @@ plugin/sec-risk-mcp/           Claude Code 插件：.claude-plugin/plugin.json�
 4. **`hub.Map(&x)` 注册的是 `x` 的类型。** `api.Init` 以 `hub.Map(&ds)` 注册，取用方声明 `var ds *api.Datasource; h.Load(&ds)`。
 5. **MCP 鉴权在 jin 层返回 HTTP 401。** SDK 的接收中间件只能返回 JSON-RPC 错误（HTTP 200），不利于 curl 排障与监控；`Auth.HTTPMiddleware()` 挂在 `/ai/mcp` 与 `/ai/mcp/status` 上。token → 用户名映射来自配置 `mcp.tokens`。配置 `mcp.ztSecret` 后优先使用 ZT 网关注入并经 HS256 验签的 `X-Zt-Authorization`（用户名 claim 默认 `username`）；配置 `mcp.oauth` 后 `Authorization: Bearer <access token>` 的 `sub` 也可作为用户名。OAuth 的 `/oauth/authorize` 必须保持受 ZT 保护，元数据/注册/token 端点需要在 ZT 路由放行。
 6. **三处描述保持一致。** `mod/mcp/tool.go` 的 description、`plugin/sec-risk-mcp/skills/<tool>/SKILL.md`、`README.md` 的工具表：改判定规则时三处同步。
-7. **只输出标签与基础属性。** verdict 规则写在 description；`level` / `score` / 类别编码没有含义表，原样输出、不解读；`unknown` 表示查询失败或无数据，不是“安全”；昊天镜名单中过期或非 `black` 的记录不算命中。IP 可返回归属地/运营商/机房/归属机构等基础属性；账号、设备、号码不返回个人数据（昵称、手机号、注册时间、登录时间、用户 IP、UA、URL、绑定关系、设备画像），`query_errors` 经 `SafeError` 丢弃上游原文。
+7. **只输出标签与基础属性。** verdict 规则写在 description；`level` / `score` / 类别编码没有含义表，原样输出、不解读；`unknown` 表示查询失败或无数据，不是“安全”；昊天镜名单中过期或非 `black` 的记录不算命中。IP 可返回归属地/运营商/机房/归属机构等基础属性，IP 与账号工具都不查 `htj_ymg_hit_history`（请求级风控流水，属于用户请求数据）；账号、设备、号码不返回个人数据（昵称、手机号、注册时间、登录时间、用户 IP、UA、URL、绑定关系、设备画像），`query_errors` 经 `SafeError` 丢弃上游原文。
 8. **单个目标。** 每个工具一次查询一个目标（url / phone / uid / cuid / ip），没有 `detail` 等控制参数；一次调用内对多个数据源并发查询（`RunSources`）。
 9. **测试不访问外网。** `mod/mcp/tool_test.go`、`cmd/server/modList/list_test.go`、`api/connector_test.go`、`api/sign_test.go` 使用本地假服务；`api/integration_test.go` 需要 `SUYUAN_API_KEY`，未设置时跳过。
 10. **请求日志是审计记录，不含结果。** 日志记录调用者、方法、工具名、查询目标（`args`，即 uid/号码/IP/CUID/URL）与耗时，作为“谁查了什么”的审计线索；不记录工具返回的账号/设备明细。
