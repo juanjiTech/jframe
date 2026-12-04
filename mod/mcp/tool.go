@@ -55,8 +55,8 @@ func LoadTool(server *mcp.Server, dependency *MCPToolDependency) {
 		mcp.AddTool(server, &mcp.Tool{
 			Name: "account-risk-query",
 			Description: `风控-账号风险：输入百度账号 ID，输出账号风险标签信息。
-一次查询一个 uid/passid。数据源包括私信危险用户名单、账户画像白名单、账号风险标签、昊天镜名单库、马甲号标签、三无白号与昊天镜&玉门关风控记录。
-只返回 verdict（highrisk 私信危险用户 / risk 命中风险标签或名单 / normal / unknown）与标签列表，不返回账号信息、手机号、注册时间、风控记录明细等个人数据。
+一次查询一个 uid/passid。数据源包括私信危险用户名单、账户画像白名单、账号风险标签、昊天镜名单库、马甲号标签与三无白号。
+只返回 verdict（highrisk 私信危险用户 / risk 命中风险标签或名单 / normal / unknown）与标签列表；不查询账号的请求记录，不返回账号信息、手机号、注册时间、IP、UA、URL 等个人数据。
 使用场景: 判断账号是否为风险账号、黑产账号`,
 		}, account.Query(&account.Dependency{Account: dependency.DS.Account}))
 		log.Debug("Registering MCP tools: account-risk-query")
@@ -75,8 +75,8 @@ func LoadTool(server *mcp.Server, dependency *MCPToolDependency) {
 		mcp.AddTool(server, &mcp.Tool{
 			Name: "ip-risk-query",
 			Description: `风控-IP 风险：输入 IP 地址，输出地理位置、归属机构，以及是否为代理、服务器等风险信息。
-一次查询一个 IPv4 或 IPv6 地址。基础属性包括国家/省/市、运营商、是否机房/基站、归属机构与场景；风险信息来自近 7 天及近期威胁情报（代理池、爬虫等）与昊天镜&玉门关风控记录。
-只返回 verdict（risk 命中威胁情报或风控记录 / normal / unknown）、基础属性与标签列表，不返回 UA、URL、时间、账号等用户明细。
+一次查询一个 IPv4 或 IPv6 地址。基础属性包括国家/省/市、运营商、是否机房/基站、归属机构与场景；风险信息来自近 7 天及近期威胁情报（代理池、爬虫等）。
+只返回 verdict（risk 命中威胁情报 / normal / unknown）、基础属性与标签列表；不查询经该 IP 发出的用户请求记录，不返回 UA、URL、时间、账号、设备等用户明细。
 使用场景: 判断 IP 是否为代理、机房服务器或爬虫等风险 IP`,
 		}, iprisk.Query(&iprisk.Dependency{IP: dependency.DS.IP}))
 		log.Debug("Registering MCP tools: ip-risk-query")

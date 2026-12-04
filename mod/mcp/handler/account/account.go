@@ -14,9 +14,6 @@ type Dependency struct {
 	Account *api.AccountAPI
 }
 
-// hitLimit 为每个账号查询的风控记录条数上限，只从中提取标签，不输出记录明细。
-const hitLimit = 5
-
 type Input struct {
 	UID string `json:"uid" jsonschema:"百度账号 UID（passid）。必需。"`
 }
@@ -36,8 +33,6 @@ type Result struct {
 	htjList     []api.HTJRecord
 	majiahao    []string
 	blank       bool
-	hitTotal    int64
-	hitTags     []string
 }
 
 // Query 返回账号风险工具的处理器：先批量查私信危险用户名单与白名单，再并行查明细数据源。
@@ -85,7 +80,8 @@ func Query(d *Dependency) func(ctx context.Context, req *mcp.CallToolRequest, in
 	}
 }
 
-// fillDetail 并行查询单个账号的明细数据源，只保留标签与判定状态。
+// fillDetail 并行查询单个账号的标签类数据源，只保留标签与判定状态。
+// 不查昊天镜&玉门关风控记录（htj_ymg_hit_history）：那是账号的请求级流水，属于用户请求数据。
 func (d *Dependency) fillDetail(ctx context.Context, r *Result) {
 	errs := handler.RunSources(ctx, []handler.SourceQuery{
 		{Name: "risk_passid_tags", Run: func(ctx context.Context) error {
@@ -120,18 +116,6 @@ func (d *Dependency) fillDetail(ctx context.Context, r *Result) {
 			r.blank = blank
 			return nil
 		}},
-		{Name: "htj_ymg_hit_history", Run: func(ctx context.Context) error {
-			h, err := d.Account.HitHistory(ctx, r.UID, 1, hitLimit)
-			if err != nil {
-				return err
-			}
-			r.hitTotal = int64(h.Total)
-			for _, rec := range h.Records {
-				r.hitTags = handler.AppendUnique(r.hitTags, rec.RuleHit...)
-				r.hitTags = handler.AppendUnique(r.hitTags, rec.Tags...)
-			}
-			return nil
-		}},
 	})
 	for name, e := range errs {
 		r.QueryErrors[name] = e
@@ -162,11 +146,10 @@ func finish(r *Result) {
 	if r.blank {
 		r.Tags = handler.AppendUnique(r.Tags, "Pass 三无白号")
 	}
-	r.Tags = handler.AppendUnique(r.Tags, r.hitTags...)
 	r.Verdict = verdict(r)
 }
 
-// verdict：私信危险用户名单命中为 highrisk；风险标签、昊天镜黑名单、马甲号标签、三无白号、风控记录任一命中为 risk；
+// verdict：私信危险用户名单命中为 highrisk；风险标签、昊天镜黑名单、马甲号标签、三无白号任一命中为 risk；
 // 无命中且私信名单查询成功为 normal；否则 unknown。
 func verdict(r *Result) string {
 	if r.sixin == "highrisk" {
@@ -182,7 +165,7 @@ func verdict(r *Result) string {
 }
 
 func hasRiskSignal(r *Result) bool {
-	if len(r.riskTags) > 0 || len(r.majiahao) > 0 || r.blank || r.hitTotal > 0 {
+	if len(r.riskTags) > 0 || len(r.majiahao) > 0 || r.blank {
 		return true
 	}
 	active, _ := handler.ActiveBlack(r.htjList)

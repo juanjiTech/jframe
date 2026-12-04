@@ -241,6 +241,10 @@ func (e *fakeEnv) serve(w http.ResponseWriter, r *http.Request) {
 		write(`{"code":0,"data":[]}`)
 	case "/get_ip_address":
 		ip := jsonField(body, "ip")
+		if ip == "3.3.3.3" {
+			write(`{"code":0,"msg":"ok","data":{"ip":{"val":"3.3.3.3","score":"0","level":"1","loc":{"country":"中国","province":"上海","city":"上海","isp":"联通","idc":1,"baseStation":0,"scene":"IDC","owner":"未知","latitude":"31.2","longitude":"121.4"},"detail":{},"tags":[],"info":{}}}}`)
+			return
+		}
 		write(`{"code":0,"msg":"ok","data":{"ip":{"val":"` + ip + `","score":"0","level":"4","loc":{"scene":"机构专线","owner":"东方有线"},"detail":{},"tags":[],"info":{}}}}`)
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -417,9 +421,15 @@ func TestAccountRiskQuery(t *testing.T) {
 	if risky.Verdict != "highrisk" || len(risky.QueryErrors) != 0 {
 		t.Errorf("risky = %s / %v", risky.Verdict, risky.QueryErrors)
 	}
-	for _, want := range []string{"三方极速脱端", "已知爬虫-YMG", "UNKNOWN_X", "贴吧刷流量", "批量机器行为", "未知标签zz", "Pass 三无白号", "r1", "t1"} {
+	for _, want := range []string{"三方极速脱端", "已知爬虫-YMG", "UNKNOWN_X", "贴吧刷流量", "批量机器行为", "未知标签zz", "Pass 三无白号"} {
 		if !slices.Contains(risky.Tags, want) {
 			t.Errorf("risky tags miss %q: %v", want, risky.Tags)
+		}
+	}
+	// 账号的请求级风控流水（rule_hit r1 / tags t1）属于用户请求数据，不得出现。
+	for _, bad := range []string{"r1", "t1"} {
+		if slices.Contains(risky.Tags, bad) {
+			t.Errorf("risky tags leak request data %q: %v", bad, risky.Tags)
 		}
 	}
 
@@ -471,10 +481,12 @@ func TestIPRiskQuery(t *testing.T) {
 	if out.Verdict != "risk" {
 		t.Errorf("risky verdict = %s", out.Verdict)
 	}
-	for _, want := range []string{"r1", "t1", "近7天天级高频爬虫", "代理池IP"} {
-		if !slices.Contains(out.Tags, want) {
-			t.Errorf("risky tags miss %q: %v", want, out.Tags)
-		}
+	// 只有威胁情报标签：经该 IP 发出的用户请求记录（rule_hit r1 / tags t1）不得出现。
+	if strings.Join(out.Tags, ",") != "近7天天级高频爬虫,代理池IP" {
+		t.Errorf("risky tags = %v", out.Tags)
+	}
+	if out.Country != "中国" || out.City != "深圳" || out.ISP != "电信" || out.Owner != "东方有线" {
+		t.Errorf("risky attrs = %+v", out)
 	}
 
 	callTool(t, s, "ip-risk-query", map[string]any{"ip": "::ffff:9.9.9.9"}, &out)
@@ -493,6 +505,50 @@ func TestIPRiskQuery(t *testing.T) {
 	if out.Verdict != "unknown" || len(out.QueryErrors) != 2 {
 		t.Errorf("threat intel down: %s / %v", out.Verdict, out.QueryErrors)
 	}
+
+	// 基础情报不可用时，地理位置与运营商由昊天镜归属信息补齐。
+	env = newFakeEnv(t)
+	env.fail["/ip_info_basic"] = true
+	s = newTestSession(t, env)
+	out = iprisk.Result{}
+	callTool(t, s, "ip-risk-query", map[string]any{"ip": "3.3.3.3"}, &out)
+	if out.Country != "中国" || out.Province != "上海" || out.City != "上海" || out.ISP != "联通" || out.IDC != "1" || out.BaseStation != "0" {
+		t.Errorf("fallback attrs = %+v", out)
+	}
+	if out.Verdict != "normal" || out.QueryErrors["ip_info_basic"] == "" {
+		t.Errorf("basic down: %s / %v", out.Verdict, out.QueryErrors)
+	}
+}
+
+// IP 与账号工具都不得请求风控流水（htj_ymg_hit_history 是用户请求数据）。
+func TestToolsDoNotTouchHitHistory(t *testing.T) {
+	env := newFakeEnv(t)
+	env.fail["/htj_ymg_hit_history"] = true
+	s := newTestSession(t, env)
+
+	var ipOut iprisk.Result
+	res := callTool(t, s, "ip-risk-query", map[string]any{"ip": riskyIP}, &ipOut)
+	if len(ipOut.QueryErrors) != 0 {
+		t.Errorf("ip: hit history must not be queried: %v", ipOut.QueryErrors)
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	for _, bad := range []string{"r1", "t1", "Mozilla", "example.com", riskyUID, "tieba", "1700000000"} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("ip result leaks request data %q: %s", bad, raw)
+		}
+	}
+
+	var accOut account.Result
+	res = callTool(t, s, "account-risk-query", map[string]any{"uid": riskyUID}, &accOut)
+	if len(accOut.QueryErrors) != 0 {
+		t.Errorf("account: hit history must not be queried: %v", accOut.QueryErrors)
+	}
+	raw, _ = json.Marshal(res.StructuredContent)
+	for _, bad := range []string{`"r1"`, `"t1"`, "Mozilla", "example.com", riskyIP, "tieba", "1700000000"} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("account result leaks request data %q: %s", bad, raw)
+		}
+	}
 }
 
 func TestSourceTimeoutIsReported(t *testing.T) {
@@ -502,7 +558,7 @@ func TestSourceTimeoutIsReported(t *testing.T) {
 	s := newTestSession(t, env)
 	var out iprisk.Result
 	callTool(t, s, "ip-risk-query", map[string]any{"ip": cleanIP}, &out)
-	if out.Verdict != "unknown" || len(out.QueryErrors) != 5 || len(out.Tags) != 0 {
+	if out.Verdict != "unknown" || len(out.QueryErrors) != 4 || len(out.Tags) != 0 {
 		t.Errorf("platform down: %s / %d / %v", out.Verdict, len(out.QueryErrors), out.Tags)
 	}
 }
