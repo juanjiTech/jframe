@@ -1,6 +1,6 @@
 ---
 name: ip-risk-query
-description: IP 风险。当用户给出 IPv4/IPv6 地址，询问其地理位置、归属机构，是否为代理/机房/服务器/爬虫等风险 IP，有无威胁情报或风控记录时使用。调用 sec-risk 服务的 ip-risk-query 工具。
+description: IP 风险。当用户给出 IPv4/IPv6 地址，询问其地理位置、归属机构，是否为代理/机房/服务器/爬虫等风险 IP，有无威胁情报时使用。调用 sec-risk 服务的 ip-risk-query 工具。
 allowed-tools: "mcp__sec-risk__ip-risk-query"
 ---
 
@@ -25,17 +25,17 @@ allowed-tools: "mcp__sec-risk__ip-risk-query"
 | 字段 | 含义 |
 |---|---|
 | `ip` | 查询的 IP（规范化后原样回显） |
-| `verdict` | `risk` 命中威胁情报或昊天镜&玉门关风控记录；`normal` 无命中且至少一个威胁情报数据源查询成功；`unknown` 威胁情报数据源都查询失败 |
+| `verdict` | `risk` 命中威胁情报；`normal` 无命中且至少一个威胁情报数据源查询成功；`unknown` 威胁情报数据源都查询失败 |
 | `country` / `province` / `city` | 国家、省、市 |
 | `isp` | 运营商 |
 | `idc` | 是否机房（上游原值） |
 | `base_station` | 是否基站（上游原值） |
 | `owner` / `scene` | 归属机构与场景 |
-| `tags` | 威胁情报的风险描述（如 `代理池IP`、`近7天天级高频爬虫`）与风控记录中的规则/标签值 |
+| `tags` | 威胁情报的风险描述（如 `代理池IP`、`近7天天级高频爬虫`），不含经该 IP 发出的用户请求记录 |
 | `query_errors` | 失败的数据源及原因（不含上游原文） |
 
 ## 输出要求
 
 - 给出 `verdict`、`tags`；用户问归属时再给出国家/省/市、运营商、是否机房与归属机构。
 - `tags` 未命中且 `verdict` 为 `normal` 表示“无威胁情报”，不等于该 IP 一定没有风险。
-- 工具不返回 UA、URL、时间、账号等用户个人数据；不要向用户索要或复述这类信息。
+- 工具不查询、不返回用户请求数据（UA、URL、时间、账号、设备、业务规则命中）；不要向用户索要或复述这类信息。

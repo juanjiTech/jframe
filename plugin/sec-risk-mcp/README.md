@@ -8,7 +8,7 @@
 | `phone-risk-query` | `mcp__sec-risk__phone-risk-query` | 手机号、座机的骚扰诈骗风险标签（不返回归属地） |
 | `account-risk-query` | `mcp__sec-risk__account-risk-query` | 百度账号 UID 的风险标签、私信危险用户名单、黑名单 |
 | `device-risk-query` | `mcp__sec-risk__device-risk-query` | CUID 的模拟器 / 改机 / 越狱 / 注入等实时风险因子、昊天镜黑名单 |
-| `ip-risk-query` | `mcp__sec-risk__ip-risk-query` | IP 的位置、运营商 / 机房 / 基站、归属机构、威胁情报、风控记录 |
+| `ip-risk-query` | `mcp__sec-risk__ip-risk-query` | IP 的位置、运营商 / 机房 / 基站、归属机构、威胁情报 |
 
 ## 前置条件
 
