@@ -256,11 +256,16 @@ func AllowedUsers(users []string) func(string) bool {
 const loginPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>sec-risk 鉴权</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;max-width:680px;margin:12vh auto;padding:0 24px;color:#1f2328;line-height:1.7}
-code{background:#f3f4f6;padding:2px 5px;border-radius:4px}</style></head>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1f2328;--muted:#656d76;--code-bg:#f3f4f6}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--code-bg:#21262d}}
+body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;max-width:680px;margin:12vh auto;padding:0 24px;line-height:1.7;color:var(--fg);background:var(--bg)}
+.muted{color:var(--muted)}
+code{background:var(--code-bg);padding:2px 5px;border-radius:4px}
+</style></head>
 <body><h1>需要登录</h1>
 <p>本页依赖 Zero Trust 网关注入的身份，请通过统一网关地址访问并完成登录。</p>
-<p>如果你是管理员或脚本调用，可在请求头中携带 <code>Authorization: &lt;token&gt;</code>。</p>
+<p class="muted">如果你是管理员或脚本调用，可在请求头中携带 <code>Authorization: &lt;token&gt;</code>。</p>
 </body></html>`
 
 var consoleTemplate = template.Must(template.New("console").Parse(`<!doctype html>
@@ -268,31 +273,56 @@ var consoleTemplate = template.Must(template.New("console").Parse(`<!doctype htm
 <meta charset="utf-8"><title>sec-risk MCP</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{color-scheme:light dark}
-body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;max-width:900px;margin:40px auto;padding:0 24px;line-height:1.65;color:#1f2328}
+:root{
+  color-scheme:light dark;
+  --bg:#fff;--fg:#1f2328;--muted:#656d76;
+  --border:#d0d7de;--border-soft:#e5e7eb;
+  --code-bg:#f3f4f6;--pre-bg:#f6f8fa;--th-fg:#57606a;
+  --btn-bg:#f6f8fa;--btn-fg:#1f2328;
+  --accent:#1f6feb;--accent-fg:#fff;--danger:#cf222e;
+  --badge-bg:#ddf4ff;--badge-fg:#0969da;
+  --ok-bg:#dafbe1;--ok-fg:#1a7f37;
+  --off-bg:#eaeef2;--off-fg:#57606a;
+  --warn-bg:#fff8c5;--warn-fg:#9a6700;
+  --newkey-bg:#dafbe1;--newkey-border:#4ac26b;--newkey-code-bg:#fff;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;
+  --border:#30363d;--border-soft:#21262d;
+  --code-bg:#262c36;--pre-bg:#161b22;--th-fg:#8b949e;
+  --btn-bg:#21262d;--btn-fg:#e6edf3;
+  --accent:#388bfd;--accent-fg:#fff;--danger:#f85149;
+  --badge-bg:rgba(56,139,253,.18);--badge-fg:#79c0ff;
+  --ok-bg:rgba(46,160,67,.18);--ok-fg:#7ee787;
+  --off-bg:#21262d;--off-fg:#8b949e;
+  --warn-bg:rgba(187,128,9,.18);--warn-fg:#e3b341;
+  --newkey-bg:rgba(46,160,67,.12);--newkey-border:#3fb950;--newkey-code-bg:#0d1117;
+}}
+body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;max-width:900px;margin:40px auto;padding:0 24px;line-height:1.65;color:var(--fg);background:var(--bg)}
 h1{font-size:26px;margin-bottom:4px}
-h2{font-size:18px;margin-top:32px;border-bottom:1px solid #d0d7de;padding-bottom:6px}
-.muted{color:#656d76}
+h2{font-size:18px;margin-top:32px;border-bottom:1px solid var(--border);padding-bottom:6px}
+.muted{color:var(--muted)}
 code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-code{background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:.92em}
-pre{background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:13px}
+code{background:var(--code-bg);padding:2px 5px;border-radius:4px;font-size:.92em}
+pre{background:var(--pre-bg);border:1px solid var(--border);border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:13px}
 table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #e5e7eb}
-th{font-weight:600;color:#57606a}
-button{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;cursor:pointer}
-button.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
-button.link{border:none;background:none;color:#cf222e;padding:0 4px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border-soft);vertical-align:top}
+th{font-weight:600;color:var(--th-fg)}
+button{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid var(--border);background:var(--btn-bg);color:var(--btn-fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+button.link{border:none;background:none;color:var(--danger);padding:0 4px}
+button.link.accent{color:var(--accent)}
 button:disabled{opacity:.5;cursor:not-allowed}
-input{font:inherit;padding:5px 9px;border:1px solid #d0d7de;border-radius:6px}
+input{font:inherit;padding:5px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg)}
+input::placeholder{color:var(--muted)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
-.newkey{background:#dafbe1;border:1px solid #4ac26b;border-radius:8px;padding:12px;margin-top:12px;display:none}
-.newkey code{background:#fff;font-size:13px;word-break:break-all}
-.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#ddf4ff;color:#0969da;white-space:nowrap}
-.badge.ok{background:#dafbe1;color:#1a7f37}
-.badge.off{background:#f3f4f6;color:#8b949e}
-.badge.warn{background:#fff8c5;color:#9a6700}
-td,th{vertical-align:top}
-#msg{color:#cf222e;margin-left:8px}
+.newkey{background:var(--newkey-bg);border:1px solid var(--newkey-border);border-radius:8px;padding:12px;margin-top:12px;display:none}
+.newkey code{background:var(--newkey-code-bg);font-size:13px;word-break:break-all}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--badge-bg);color:var(--badge-fg);white-space:nowrap}
+.badge.ok{background:var(--ok-bg);color:var(--ok-fg)}
+.badge.off{background:var(--off-bg);color:var(--off-fg)}
+.badge.warn{background:var(--warn-bg);color:var(--warn-fg)}
+#msg{color:var(--danger);margin-left:8px}
 </style></head><body>
 <h1>sec-risk MCP</h1>
 <p class="muted">安全风控 MCP 服务 · 当前身份：<strong>{{.User}}</strong></p>
@@ -317,7 +347,7 @@ td,th{vertical-align:top}
 </div>
 {{if not .CanCreate}}<p class="muted">当前账号不在 <code>mcp.apiKeys.allowedUsers</code> 白名单中，只能查看和撤销已有的 Key。</p>{{end}}
 <div class="newkey" id="newkey">新 Key（请立即复制，关闭后无法再查看）：<br>
-<code id="newkeyval"></code> <button class="link" id="copykey" style="color:#0969da">复制</button></div>
+<code id="newkeyval"></code> <button class="link accent" id="copykey">复制</button></div>
 <table><thead><tr><th>前缀</th><th>备注</th><th>创建时间</th><th>最近使用</th><th></th></tr></thead>
 <tbody id="keys"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody></table>
 
