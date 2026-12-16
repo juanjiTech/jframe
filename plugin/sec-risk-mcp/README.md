@@ -13,7 +13,7 @@
 ## 前置条件
 
 - 已部署 sec-risk 服务并能从本机访问，默认地址 `http://127.0.0.1:8080/ai/mcp`
-- 服务端 `config.yaml` 中 `mcp.tokens` 里的一个 token（服务地址与 token 向服务管理员索取）
+- 一个访问 token：管理员分发的 `mcp.tokens` key，或服务启用 `mcp.apiKeys` 后在主页（`GET /`）自助生成的 `sk-…` Key
 
 ## 安装
 
@@ -32,7 +32,7 @@ claude plugin install sec-risk-mcp@sec-risk
 | 配置 | 说明 |
 |---|---|
 | 服务地址 `url` | 默认 `http://127.0.0.1:8080/ai/mcp` |
-| 访问 token `token` | 服务端 `mcp.tokens` 的 key；按敏感信息存储，会作为请求头 `Authorization` 发送 |
+| 访问 token `token` | 管理员分发的 `mcp.tokens` key，或主页 `sk-…` 自助 Key；按敏感信息存储，会作为请求头 `Authorization` 发送 |
 
 ### 开发模式（改 skill 时用）
 

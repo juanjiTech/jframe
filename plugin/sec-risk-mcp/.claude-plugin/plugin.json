@@ -19,7 +19,7 @@
     "token": {
       "type": "string",
       "title": "访问 token",
-      "description": "服务端 config.yaml 中 mcp.tokens 配置的 token（请求头 Authorization），由管理员分发",
+      "description": "管理员分发的 mcp.tokens key，或在服务主页自助生成的 sk- 开头 API Key；都会作为请求头 Authorization 发送",
       "sensitive": true,
       "required": true
     }

@@ -43,8 +43,10 @@ cmd/server/server.go        启动流程：加载配置 → 初始化 logx → T
 cmd/server/modList/         模块清单 + list_test.go（真实模块列表 + 假的溯源平台，走完启动与 MCP 握手）
 mod/mcp/mod.go              MCP server（StreamableHTTP，JSON 响应模式）、/ai/mcp 与 /ai/mcp/status 路由
 mod/mcp/tool.go             ToolNames 与 6 个工具的注册、description（判定规则写在这里）
-mod/mcp/handler/middleware.go  token 鉴权（Auth）、调用日志中间件、HTTP 401 中间件
+mod/mcp/handler/middleware.go  token 鉴权（Auth，静态 token / ZT / OAuth / 自助 API Key 共存）、调用日志中间件、HTTP 401 中间件
 mod/mcp/handler/oauth.go       MCP OAuth：RFC 9728/8414 元数据、动态注册、ZT 授权、PKCE 换 token
+mod/mcp/handler/console.go     自助 API Key 主页：GET / 与管理接口（只操作自己的 Key）
+mod/mcp/apikey/store.go        API Key 的 SQLite 存储：SHA-256 哈希、生成/校验缓存/列出/撤销
 mod/mcp/handler/validate.go    输入规范化：NormalizeUID/Phone/CUID/IP/URL（一次一个目标）
 mod/mcp/handler/common.go      RunSources（并行查数据源，失败写入 query_errors）、SafeError（丢弃上游原文）、ActiveBlack（昊天镜黑名单有效记录）、AppendUnique
 mod/mcp/handler/{ping,urlcheck,phone,account,device,iprisk}/   每个工具一个包：Input / Result

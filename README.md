@@ -74,7 +74,19 @@ claude mcp login sec-risk
 
 Zero Trust 路由需要放行 `/.well-known/oauth-protected-resource`（含 `/ai/mcp` 后缀）、`/.well-known/oauth-authorization-server`、`/oauth/register`、`/oauth/token`；`/oauth/authorize` 必须保持受 ZT 保护（登录在这一步完成）。只允许 `http://localhost` / `http://127.0.0.1` / `http://[::1]` 回调，强制 PKCE S256，授权码一次性、60 秒过期。
 
-### 方式四：只要 skill
+### 方式四：自助 API Key（主页生成，随时撤销）
+
+启用 `mcp.apiKeys` 后，浏览器打开服务主页 `GET /`（Zero Trust 登录后），可在页面上为自己的账号生成、查看和撤销 Key：
+
+```bash
+claude mcp add --transport http sec-risk https://risk-control.n.baidu-int.com/ai/mcp --header "Authorization: sk-..."
+```
+
+Key 与静态 token 使用同一个 `Authorization` 头，因此对客户端而言与方式二完全等价；区别是 Key 由用户在页面上自助管理、可随时撤销。Key 只以 SHA-256 哈希存入 SQLite（`mcp.apiKeys.path`，纯 Go 驱动、无需 CGO），明文仅在生成时显示一次；`maxPerUser` 限制单个用户的有效 Key 数，`allowedUsers` 可限定哪些 ZT 用户名能创建 Key（为空表示所有已认证用户）。
+
+主页与管理接口依赖网关注入的 `X-Zt-Authorization`：`/` 与 `/console/api/*` 需要在 ZT 路由放行（用户身份由网关提供，服务端验签后只允许操作自己的 Key）。写操作额外要求请求头 `X-Requested-With: sec-risk-console`，避免跨站表单携带网关注入的身份发起请求。
+
+### 方式五：只要 skill
 
 把 `plugin/sec-risk-mcp/skills/` 下的 5 个目录复制到 `~/.claude/skills/`（或项目的 `.claude/skills/`），再按方式二添加 MCP server。skill 中 `allowed-tools` 引用的工具名 `mcp__sec-risk__*` 要求 server 名为 `sec-risk`。
 
@@ -83,6 +95,10 @@ Zero Trust 路由需要放行 `/.well-known/oauth-protected-resource`（含 `/ai
 | 方法与路径 | 鉴权 | 说明 |
 |---|---|---|
 | `GET /healthz` | 无 | 健康检查，返回 200 |
+| `GET /`、`GET /console` | 需要 | API Key 主页：鉴权方式说明、连接示例、自己的 Key 管理（启用 `mcp.apiKeys` 后注册） |
+| `GET /console/api/keys` | 需要 | 列出当前用户的有效 Key（只有前缀、备注、时间；不含明文与哈希） |
+| `POST /console/api/keys` | 需要 + `X-Requested-With` | 生成一个 Key，明文仅在响应中出现一次 |
+| `POST /console/api/keys/:id/revoke` | 需要 + `X-Requested-With` | 撤销自己的 Key，立即生效 |
 | `GET /ai/mcp/status` | 需要 | 服务名、版本、调用者、工具列表、各数据源加载状态（不含凭据）、流程控制的配置与状态 `flow` |
 | `POST /ai/mcp` | 需要 | MCP StreamableHTTP 端点（JSON 响应模式）。请求头 `Authorization: <token>`（可带 `Bearer` 前缀）、`Content-Type: application/json`、`Accept: application/json, text/event-stream`；`initialize` 响应头返回 `Mcp-Session-Id`，后续请求带上 |
 | `GET /.well-known/oauth-protected-resource` | 无 | OAuth 受保护资源元数据（RFC 9728），同时支持 `/ai/mcp` 后缀 |
@@ -117,6 +133,7 @@ curl -s "${H[@]}" -H "Mcp-Session-Id: <session>" $BASE/ai/mcp -d '{"jsonrpc":"2.
 | `mcp.oauth.issuer` | 对外访问地址（MCP URL 的 origin），用于元数据与 token 的 `iss` |
 | `mcp.oauth.signingKey` | access token 的 HS256 签名密钥；启用时必填，`openssl rand -hex 32` 生成 |
 | `mcp.oauth.accessTokenTTLSeconds` / `codeTTLSeconds` | access token 默认 3600 秒，授权码默认 60 秒 |
+| `mcp.apiKeys.enabled` / `path` / `maxPerUser` / `allowedUsers` | 自助 API Key：主页与管理接口、SQLite 文件（默认 `config/api-keys.db`）、单用户上限（默认 10）、允许创建的用户名（空为不限制） |
 | `secRiskDatasource.suyuanApiKey` | 溯源平台 API key（请求头 `X-Sfp-Token`），用于读取数据管理的连接配置；需要 `/datasource/info` 权限 |
 | `secRiskDatasource.suyuanBaseUrl` | 溯源平台 API 地址，默认 `http://10.11.107.218/api` |
 | `secRiskDatasource.timeoutMs` | 单个数据源请求超时，默认 10000 |

@@ -39,6 +39,21 @@ mcp:
         # 授权码有效期（秒），默认 60
         codeTTLSeconds: 60
 
+    # 用户自助签发 API Key（可选）：GET / 打开主页，Zero Trust 登录后可生成、查看、撤销自己的 Key，
+    # 生成的 sk-… 与静态 token 使用同一个 Authorization 头，二者可共存。
+    # 注意：主页与管理接口依赖网关注入的 X-Zt-Authorization；/ 与 /console/api/* 需要在 ZT 路由放行，
+    #       用户身份由网关注入后在服务端验签。
+    apiKeys:
+        # 为 true 时注册主页与管理接口，并启用 Authorization: sk-… 鉴权
+        enabled: false
+        # SQLite 文件路径（纯 Go 驱动，无需 CGO），默认 config/api-keys.db；
+        # docker-compose 已把 ./config 挂载到 /Serve/config，重启不丢
+        path: "config/api-keys.db"
+        # 单个用户可同时持有的有效 Key 上限，默认 10
+        maxPerUser: 10
+        # 允许创建 Key 的用户名（ZT claim，去掉 @ 后缀）；为空表示所有已认证用户都可以
+        allowedUsers: []
+
 secRiskDatasource:
     # 溯源平台 API key（请求头 X-Sfp-Token），用于读取数据管理中 api.* / redis.* 数据源的连接配置（含 ak/sk）
     # 启动时不校验，首次调用时读取；为空时全部数据源不可用
