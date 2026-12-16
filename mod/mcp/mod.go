@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/juanjiTech/jframe/core/kernel"
+	"github.com/juanjiTech/jframe/mod/mcp/apikey"
 	"github.com/juanjiTech/jframe/mod/mcp/handler"
 	"github.com/juanjiTech/jframe/mod/secRiskDatasource/api"
 	"github.com/juanjiTech/jin"
@@ -28,6 +29,7 @@ type Mod struct {
 	server                     *mcp.Server
 	auth                       *handler.Auth
 	ds                         *api.Datasource
+	keyStore                   *apikey.Store
 }
 
 // Config 为模块配置，对应 config.yaml 中的 mcp 段。
@@ -43,6 +45,17 @@ type Config struct {
 	ZTUsernameClaim string `yaml:"ztUsernameClaim" mapstructure:"ztUsernameClaim"`
 	// OAuth 为 MCP OAuth 授权服务配置：Zero Trust 登录后签发 access token，支持 Claude Code 的 localhost 回调。
 	OAuth handler.OAuthConfig `yaml:"oauth" mapstructure:"oauth"`
+	// APIKeys 为用户自助签发 API Key（主页 /console）的配置。
+	APIKeys struct {
+		// Enabled 为 true 时注册主页与管理接口，并允许用 Authorization: sk-… 调用 MCP。
+		Enabled bool `yaml:"enabled" mapstructure:"enabled"`
+		// Path 为 SQLite 文件路径，默认 config/api-keys.db。
+		Path string `yaml:"path" mapstructure:"path"`
+		// MaxPerUser 为单个用户的有效 Key 上限，默认 10。
+		MaxPerUser int `yaml:"maxPerUser" mapstructure:"maxPerUser"`
+		// AllowedUsers 为空时所有已认证用户都可创建 Key；否则只有列出的用户名（ZT claim 中的用户名）可以创建。
+		AllowedUsers []string `yaml:"allowedUsers" mapstructure:"allowedUsers"`
+	} `yaml:"apiKeys" mapstructure:"apiKeys"`
 }
 
 // Name 返回模块名，必须唯一且不可更改
@@ -82,16 +95,35 @@ func (m *Mod) Load(h *kernel.Hub) error {
 		ZTSecret:        m.config.ZTSecret,
 		ZTUsernameClaim: m.config.ZTUsernameClaim,
 	}
-	if len(m.auth.Tokens) == 0 && !m.auth.AllowAnonymous && m.auth.ZTSecret == "" && !m.config.OAuth.Enabled {
-		h.Log.Warn("mcp.tokens is empty, allowAnonymous is false, ztSecret is empty and oauth is disabled: all MCP requests will be rejected")
+	if len(m.auth.Tokens) == 0 && !m.auth.AllowAnonymous && m.auth.ZTSecret == "" && !m.config.OAuth.Enabled && !m.config.APIKeys.Enabled {
+		h.Log.Warn("mcp.tokens is empty, allowAnonymous is false, ztSecret is empty, oauth is disabled and apiKeys is disabled: all MCP requests will be rejected")
 	}
 
 	log := h.Log.Named("mcp")
+	if m.config.APIKeys.Enabled {
+		store, err := apikey.Open(apikey.Config{
+			Path:       m.config.APIKeys.Path,
+			MaxPerUser: m.config.APIKeys.MaxPerUser,
+		})
+		if err != nil {
+			return err
+		}
+		m.keyStore = store
+		m.auth.APIKeys = store
+		console := handler.NewConsole(m.auth, store, log, handler.AllowedUsers(m.config.APIKeys.AllowedUsers))
+		http.GET("/", console.Home)
+		http.GET("/console", console.Home)
+		http.GET("/console/api/keys", console.List)
+		http.POST("/console/api/keys", console.Create)
+		http.POST("/console/api/keys/:id/revoke", console.Revoke)
+		log.Infow("self-service API keys enabled", "path", m.config.APIKeys.Path, "max_per_user", store.MaxPerUser())
+	}
 	if m.config.OAuth.Enabled {
 		if m.config.OAuth.Issuer == "" || m.config.OAuth.SigningKey == "" {
 			return errors.New("mcp.oauth.issuer and mcp.oauth.signingKey are required when mcp.oauth.enabled is true")
 		}
 		m.auth.AccessTokenKey = m.config.OAuth.SigningKey
+		m.auth.OAuthTTLSeconds = m.config.OAuth.AccessTokenTTLSeconds
 		m.auth.ResourceMetadataURL = strings.TrimSuffix(m.config.OAuth.Issuer, "/") + "/.well-known/oauth-protected-resource"
 		oauth := handler.NewOAuthServer(m.auth, m.config.OAuth, log)
 		http.GET("/.well-known/oauth-protected-resource", oauth.ProtectedResourceMetadata)
@@ -126,7 +158,7 @@ type statusResponse struct {
 
 // status 返回服务名、已注册工具、各数据源连接配置的加载状态（不含凭据）与流程控制状态，用于部署后自检。
 func (m *Mod) status(c *jin.Context) {
-	user, ok := m.auth.User(c.Request.Header.Get("Authorization"), c.Request.Header.Get("X-Zt-Authorization"))
+	user, ok := m.auth.UserContext(c.Request.Context(), c.Request.Header.Get("Authorization"), c.Request.Header.Get("X-Zt-Authorization"))
 	if !ok {
 		m.auth.RejectUnauthorized(c)
 		return

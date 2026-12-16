@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt"
+	"github.com/juanjiTech/jframe/mod/mcp/apikey"
 	"github.com/juanjiTech/jframe/mod/secRiskDatasource/api"
 	"github.com/juanjiTech/jin"
 	"github.com/juanjiTech/jin/render"
@@ -35,6 +36,11 @@ type Auth struct {
 	// AccessTokenKey 为本服务签发的 OAuth access token 的验签密钥（HS256）。
 	// 配置后，Authorization: Bearer <access token> 中的 sub 作为调用者用户名。
 	AccessTokenKey string
+	// APIKeys 为用户自助签发的 API Key 存储（SQLite）。
+	// 配置后，Authorization: sk-… 的 Key 也可作为调用者身份，与其他方式共存。
+	APIKeys *apikey.Store
+	// OAuthTTLSeconds 为 OAuth access token 的有效期（秒），仅用于主页展示；0 表示未配置。
+	OAuthTTLSeconds int
 	// ResourceMetadataURL 为 OAuth 受保护资源元数据地址；401 时写入 WWW-Authenticate，供 MCP 客户端发现授权服务。
 	ResourceMetadataURL string
 }
@@ -126,9 +132,14 @@ func (a *Auth) oauthUsername(header string) (string, bool) {
 	return username, true
 }
 
-// User 返回调用者用户名：优先使用 Zero Trust 网关身份（验签通过时），
-// 其次为 OAuth access token，再次为 Authorization 头的静态 token，最后在 AllowAnonymous 时返回 anonymous。
+// User 返回调用者用户名，实现见 UserContext；没有请求上下文时使用 context.Background()。
 func (a *Auth) User(authHeader, ztHeader string) (string, bool) {
+	return a.UserContext(context.Background(), authHeader, ztHeader)
+}
+
+// UserContext 返回调用者用户名：优先使用 Zero Trust 网关身份（验签通过时），
+// 其次为 OAuth access token，再次为 Authorization 头的静态 token 或自助 API Key，最后在 AllowAnonymous 时返回 anonymous。
+func (a *Auth) UserContext(ctx context.Context, authHeader, ztHeader string) (string, bool) {
 	if user, ok := a.ztUsername(ztHeader); ok {
 		return user, true
 	}
@@ -138,10 +149,29 @@ func (a *Auth) User(authHeader, ztHeader string) (string, bool) {
 	if user, ok := a.Lookup(authHeader); ok {
 		return user, true
 	}
+	if user, ok := a.apiKeyUser(ctx, authHeader); ok {
+		return user, true
+	}
 	if a.AllowAnonymous {
 		return "anonymous", true
 	}
 	return "", false
+}
+
+// apiKeyUser 校验自助签发的 API Key（Authorization: sk-…），返回其所属用户名。
+// 未启用存储或不是 sk- 前缀时直接跳过，不影响静态 token 的查找。
+func (a *Auth) apiKeyUser(ctx context.Context, header string) (string, bool) {
+	if a.APIKeys == nil {
+		return "", false
+	}
+	token := strings.TrimSpace(header)
+	if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
+	if !strings.HasPrefix(token, apikey.KeyPrefix) {
+		return "", false
+	}
+	return a.APIKeys.Verify(ctx, token)
 }
 
 // RejectUnauthorized 返回 HTTP 401，并在启用 OAuth 时带上 WWW-Authenticate，
@@ -175,7 +205,7 @@ func MiddlewareChain(log *zap.SugaredLogger, auth *Auth) mcp.Middleware {
 				header = extra.Header.Get("Authorization")
 				ztHeader = extra.Header.Get("X-Zt-Authorization")
 			}
-			user, ok := auth.User(header, ztHeader)
+			user, ok := auth.UserContext(ctx, header, ztHeader)
 			if !ok {
 				log.Warnw("mcp request unauthorized", "method", method)
 				return nil, ErrUnauthorized

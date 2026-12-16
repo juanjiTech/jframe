@@ -4,6 +4,9 @@
 config.yaml
 *.log
 
+# 自助 API Key 的 SQLite 文件
+/config/api-keys.db*
+
 # 本地构建产物
 /sec-risk
 /jframe

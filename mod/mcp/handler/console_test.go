@@ -1,0 +1,184 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/golang-jwt/jwt"
+	"github.com/juanjiTech/jframe/mod/mcp/apikey"
+	"github.com/juanjiTech/jin"
+	"go.uber.org/zap"
+)
+
+// newConsoleServer 构造一个带 Zero Trust 身份、启用 SQLite Key 存储的主页测试服务。
+func newConsoleServer(t *testing.T) (*jin.Engine, *apikey.Store, string) {
+	t.Helper()
+	store, err := apikey.Open(apikey.Config{Path: filepath.Join(t.TempDir(), "keys.db"), MaxPerUser: 2})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	auth := &Auth{Tokens: map[string]string{"static": "script"}, ZTSecret: testZTSecret, APIKeys: store}
+	console := NewConsole(auth, store, zap.NewNop().Sugar(), nil)
+
+	r := jin.New()
+	r.GET("/console", console.Home)
+	r.GET("/console/api/keys", console.List)
+	r.POST("/console/api/keys", console.Create)
+	r.POST("/console/api/keys/:id/revoke", console.Revoke)
+
+	zt := ztJWT(t, testZTSecret, mapClaims("alice@baidu.com"))
+	return r, store, zt
+}
+
+// mapClaims 构造一个只带用户名的 Zero Trust claim。
+func mapClaims(username string) jwt.MapClaims {
+	return jwt.MapClaims{"iss": "zt", "username": username}
+}
+
+func doJSON(t *testing.T, r *jin.Engine, method, path, zt, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	var rd *strings.Reader
+	if body == "" {
+		rd = strings.NewReader("")
+	} else {
+		rd = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if zt != "" {
+		req.Header.Set("X-Zt-Authorization", zt)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("X-Requested-With", "sec-risk-console")
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestConsoleRequiresIdentity(t *testing.T) {
+	r, _, _ := newConsoleServer(t)
+	if rec := doJSON(t, r, http.MethodGet, "/console", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("匿名访问主页 = %d", rec.Code)
+	}
+	if rec := doJSON(t, r, http.MethodGet, "/console/api/keys", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("匿名列 key = %d", rec.Code)
+	}
+}
+
+func TestConsoleCreateListRevoke(t *testing.T) {
+	r, store, zt := newConsoleServer(t)
+
+	rec := doJSON(t, r, http.MethodPost, "/console/api/keys", zt, `{"name":"laptop"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Key    string `json:"key"`
+		ID     string `json:"id"`
+		Prefix string `json:"prefix"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode: %v %s", err, rec.Body.String())
+	}
+	// 生成的 key 立刻能用于 MCP 鉴权，并且用户名是 ZT 身份。
+	if user, ok := store.Verify(t.Context(), created.Key); !ok || user != "alice" {
+		t.Fatalf("新 key 校验 = %q, %v", user, ok)
+	}
+
+	rec = doJSON(t, r, http.MethodGet, "/console/api/keys", zt, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), created.Prefix) {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+	}
+	// 列表不返回明文。
+	if strings.Contains(rec.Body.String(), created.Key) {
+		t.Fatal("列表泄露了明文 key")
+	}
+
+	rec = doJSON(t, r, http.MethodPost, "/console/api/keys/"+created.ID+"/revoke", zt, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := store.Verify(t.Context(), created.Key); ok {
+		t.Fatal("撤销后 key 仍有效")
+	}
+}
+
+func TestConsoleHomeRenders(t *testing.T) {
+	r, _, zt := newConsoleServer(t)
+	rec := doJSON(t, r, http.MethodGet, "/console", zt, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("home = %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"alice", "Authorization: sk-", "/ai/mcp", "/console/api/keys"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("主页缺少 %q", want)
+		}
+	}
+	// 鉴权方式的状态跟随实际配置：ZT 已启用、OAuth 未启用、静态 token 1 个。
+	for _, want := range []string{`badge ok">已启用`, `badge off">未启用 oauth`, `1 个`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("主页缺少状态标记 %q", want)
+		}
+	}
+	if !strings.Contains(body, `id="keycount">0</span>/2`) {
+		t.Errorf("主页应显示 Key 用量 0/2")
+	}
+	for _, unwanted := range []string{"anonymous", "有效期"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("未启用的方式不应展示 %q", unwanted)
+		}
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("content-type = %q", ct)
+	}
+}
+
+func TestConsoleRejectsMissingCSRFHeader(t *testing.T) {
+	r, _, zt := newConsoleServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/console/api/keys", strings.NewReader(`{}`))
+	req.Header.Set("X-Zt-Authorization", zt)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("缺少 X-Requested-With 应拒绝，得到 %d", rec.Code)
+	}
+}
+
+func TestConsoleKeyLimit(t *testing.T) {
+	r, _, zt := newConsoleServer(t) // maxPerUser = 2
+	for i := 0; i < 2; i++ {
+		if rec := doJSON(t, r, http.MethodPost, "/console/api/keys", zt, `{}`); rec.Code != http.StatusOK {
+			t.Fatalf("create %d = %d", i, rec.Code)
+		}
+	}
+	if rec := doJSON(t, r, http.MethodPost, "/console/api/keys", zt, `{}`); rec.Code != http.StatusConflict {
+		t.Fatalf("超过上限应 409，得到 %d", rec.Code)
+	}
+}
+
+func TestConsoleAllowedUsers(t *testing.T) {
+	store, err := apikey.Open(apikey.Config{Path: filepath.Join(t.TempDir(), "keys.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	auth := &Auth{ZTSecret: testZTSecret, APIKeys: store}
+	console := NewConsole(auth, store, nil, AllowedUsers([]string{"alice"}))
+	r := jin.New()
+	r.POST("/console/api/keys", console.Create)
+
+	alice := ztJWT(t, testZTSecret, mapClaims("alice@baidu.com"))
+	if rec := doJSON(t, r, http.MethodPost, "/console/api/keys", alice, `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("允许的用户应能创建，得到 %d %s", rec.Code, rec.Body.String())
+	}
+	bob := ztJWT(t, testZTSecret, mapClaims("bob@baidu.com"))
+	if rec := doJSON(t, r, http.MethodPost, "/console/api/keys", bob, `{}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("不在白名单的用户应 403，得到 %d", rec.Code)
+	}
+}
