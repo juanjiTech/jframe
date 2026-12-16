@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt"
 	"github.com/juanjiTech/jframe/conf"
 	"github.com/juanjiTech/jframe/core/kernel"
 	"github.com/juanjiTech/jframe/mod/mcp"
@@ -38,15 +39,20 @@ func TestModListBoots(t *testing.T) {
 
 	// 模块配置与生产一致：写入配置文件，由 conf.LoadConfig / kernel 从 viper 读取。
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	keyDBPath := filepath.Join(t.TempDir(), "api-keys.db")
 	config := fmt.Sprintf(`
 mcp:
     tokens:
         wire-token: wire-tester
+    ztSecret: zt-test-secret
+    apiKeys:
+        enabled: true
+        path: %q
 secRiskDatasource:
     suyuanApiKey: test-token
     suyuanBaseUrl: %s
     timeoutMs: 2000
-`, platform.URL)
+`, keyDBPath, platform.URL)
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -206,4 +212,63 @@ secRiskDatasource:
 	if f := statusResponse.Flow; f.MaxConcurrency != 64 || f.PerDatasource != 8 || f.QueueTimeoutMs != 30000 {
 		t.Fatalf("flow defaults = %+v", f)
 	}
+
+	// 自助 API Key：用 Zero Trust 身份在主页签一个 Key，再用它调用 MCP，验证两条路径共存。
+	zt := signedZT(t, "zt-test-secret", "carol@baidu.com")
+	consoleReq := func(method, path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, base+path, strings.NewReader(`{"name":"e2e"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Zt-Authorization", zt)
+		req.Header.Set("X-Requested-With", "sec-risk-console")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+	if resp, err := http.Get(base + "/"); err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("匿名访问主页应 401: %v %v", err, resp.StatusCode)
+	} else {
+		_ = resp.Body.Close()
+	}
+	resp = consoleReq(http.MethodPost, "/console/api/keys")
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("create key: %d %s", resp.StatusCode, raw)
+	}
+	var issued struct {
+		Key string `json:"key"`
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err := json.Unmarshal(raw, &issued); err != nil || !strings.HasPrefix(issued.Key, "sk-") {
+		t.Fatalf("issued key: %v %s", err, raw)
+	}
+	// 与静态 token 相同的 Authorization 头，Key 也能走通 MCP 握手。
+	status, _, body = post(initialize, map[string]string{"Authorization": "Bearer " + issued.Key})
+	if status != http.StatusOK || !strings.Contains(body, `"name":"sec-risk-mcp"`) {
+		t.Fatalf("initialize with api key: status %d body %s", status, body)
+	}
+	resp = consoleReq(http.MethodGet, "/console/api/keys")
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	// 列表按 ZT 身份过滤：carol 只看到自己的 key，看不到 script 用户。
+	if strings.Contains(string(raw), "wire-tester") {
+		t.Fatalf("list leaked other users' keys: %s", raw)
+	}
+}
+
+// signedZT 用 HS256 签一个带 username 的 Zero Trust JWT，模拟网关注入的身份。
+func signedZT(t *testing.T, secret, username string) string {
+	t.Helper()
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss": "zt", "username": username, "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("sign zt jwt: %v", err)
+	}
+	return tok
 }
