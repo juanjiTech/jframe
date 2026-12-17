@@ -86,6 +86,8 @@ Key 与静态 token 使用同一个 `Authorization` 头，因此对客户端而�
 
 主页与管理接口依赖网关注入的 `X-Zt-Authorization`：`/` 与 `/console/api/*` 需要在 ZT 路由放行（用户身份由网关提供，服务端验签后只允许操作自己的 Key）。写操作额外要求请求头 `X-Requested-With: sec-risk-console`，避免跨站表单携带网关注入的身份发起请求。
 
+主页左侧导航分三块：**使用说明**（API Key 与 OAuth 两种方案的配置和 Ducc / Claude Code 用法）、**生成 API Key**、**调用大盘**（仅 `mcp.usage.dashboardUsers` 中的用户可见）。调用大盘按天统计工具调用次数与鉴权方式（API Key / OAuth / Zero Trust / 静态 token），只记录“谁、用什么方式、调了哪个工具、多少次”，不记录查询目标与返回内容；统计写入异步批量落库，不影响工具调用延迟。
+
 ### 方式五：只要 skill
 
 把 `plugin/sec-risk-mcp/skills/` 下的 5 个目录复制到 `~/.claude/skills/`（或项目的 `.claude/skills/`），再按方式二添加 MCP server。skill 中 `allowed-tools` 引用的工具名 `mcp__sec-risk__*` 要求 server 名为 `sec-risk`。
@@ -95,10 +97,11 @@ Key 与静态 token 使用同一个 `Authorization` 头，因此对客户端而�
 | 方法与路径 | 鉴权 | 说明 |
 |---|---|---|
 | `GET /healthz` | 无 | 健康检查，返回 200 |
-| `GET /`、`GET /console` | 需要 | API Key 主页：鉴权方式说明、连接示例、自己的 Key 管理（启用 `mcp.apiKeys` 后注册） |
+| `GET /`、`GET /console` | 需要 | 控制台主页：使用说明、API Key 管理；`mcp.usage.dashboardUsers` 中的用户额外看到调用大盘（启用 `mcp.apiKeys` 后注册） |
 | `GET /console/api/keys` | 需要 | 列出当前用户的有效 Key（只有前缀、备注、时间；不含明文与哈希） |
 | `POST /console/api/keys` | 需要 + `X-Requested-With` | 生成一个 Key，明文仅在响应中出现一次 |
 | `POST /console/api/keys/:id/revoke` | 需要 + `X-Requested-With` | 撤销自己的 Key，立即生效 |
+| `GET /console/api/stats` | 需要（仅 `mcp.usage.dashboardUsers`） | 调用大盘 JSON：各用户今日 / 近 7 天 / 累计次数、工具分布、鉴权方式与各方式调用最多的用户（启用 `mcp.usage` 后注册） |
 | `GET /ai/mcp/status` | 需要 | 服务名、版本、调用者、工具列表、各数据源加载状态（不含凭据）、流程控制的配置与状态 `flow` |
 | `POST /ai/mcp` | 需要 | MCP StreamableHTTP 端点（JSON 响应模式）。请求头 `Authorization: <token>`（可带 `Bearer` 前缀）、`Content-Type: application/json`、`Accept: application/json, text/event-stream`；`initialize` 响应头返回 `Mcp-Session-Id`，后续请求带上 |
 | `GET /.well-known/oauth-protected-resource` | 无 | OAuth 受保护资源元数据（RFC 9728），同时支持 `/ai/mcp` 后缀 |
@@ -134,6 +137,7 @@ curl -s "${H[@]}" -H "Mcp-Session-Id: <session>" $BASE/ai/mcp -d '{"jsonrpc":"2.
 | `mcp.oauth.signingKey` | access token 的 HS256 签名密钥；启用时必填，`openssl rand -hex 32` 生成 |
 | `mcp.oauth.accessTokenTTLSeconds` / `codeTTLSeconds` | access token 默认 3600 秒，授权码默认 60 秒 |
 | `mcp.apiKeys.enabled` / `path` / `maxPerUser` / `allowedUsers` | 自助 API Key：主页与管理接口、SQLite 文件（默认 `config/api-keys.db`）、单用户上限（默认 10）、允许创建的用户名（空为不限制） |
+| `mcp.usage.enabled` / `path` / `dashboardUsers` | 调用统计：记录调用次数并注册 `/console/api/stats`、SQLite 文件（默认 `config/usage.db`）、可查看大盘且被统计的用户名 |
 | `secRiskDatasource.suyuanApiKey` | 溯源平台 API key（请求头 `X-Sfp-Token`），用于读取数据管理的连接配置；需要 `/datasource/info` 权限 |
 | `secRiskDatasource.suyuanBaseUrl` | 溯源平台 API 地址，默认 `http://10.11.107.218/api` |
 | `secRiskDatasource.timeoutMs` | 单个数据源请求超时，默认 10000 |

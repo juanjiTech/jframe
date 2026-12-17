@@ -54,6 +54,14 @@ mcp:
         # 允许创建 Key 的用户名（ZT claim，去掉 @ 后缀）；为空表示所有已认证用户都可以
         allowedUsers: []
 
+    # 调用统计：控制台“调用大盘”（只记录用户、工具、鉴权方式与次数）
+    usage:
+        enabled: false
+        # SQLite 文件路径，默认 config/usage.db
+        path: "config/usage.db"
+        # 可查看大盘且被统计的用户名（ZT claim，去掉 @ 后缀）
+        dashboardUsers: []
+
 secRiskDatasource:
     # 溯源平台 API key（请求头 X-Sfp-Token），用于读取数据管理中 api.* / redis.* 数据源的连接配置（含 ak/sk）
     # 启动时不校验，首次调用时读取；为空时全部数据源不可用
