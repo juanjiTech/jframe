@@ -10,6 +10,7 @@ import (
 
 	"github.com/golang-jwt/jwt"
 	"github.com/juanjiTech/jframe/mod/mcp/apikey"
+	"github.com/juanjiTech/jframe/mod/mcp/usage"
 	"github.com/juanjiTech/jin"
 	"go.uber.org/zap"
 )
@@ -23,7 +24,7 @@ func newConsoleServer(t *testing.T) (*jin.Engine, *apikey.Store, string) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	auth := &Auth{Tokens: map[string]string{"static": "script"}, ZTSecret: testZTSecret, APIKeys: store}
-	console := NewConsole(auth, store, zap.NewNop().Sugar(), nil)
+	console := NewConsole(Config{Auth: auth, Store: store, Log: zap.NewNop().Sugar()})
 
 	r := jin.New()
 	r.GET("/console", console.Home)
@@ -120,19 +121,21 @@ func TestConsoleHomeRenders(t *testing.T) {
 			t.Errorf("主页缺少 %q", want)
 		}
 	}
-	// 鉴权方式的状态跟随实际配置：ZT 已启用、OAuth 未启用、静态 token 1 个。
-	for _, want := range []string{`badge ok">已启用`, `badge off">未启用 oauth`, `1 个`} {
+	// 页面结构：左侧导航 + 两套鉴权方案；OAuth 未启用时明确标注。
+	for _, want := range []string{"使用说明", "生成 API Key", "方案一 · API Key", "方案二 · OAuth 登录", `badge off">未启用`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("主页缺少状态标记 %q", want)
+			t.Errorf("主页缺少 %q", want)
 		}
+	}
+	// 未配置 usage 时不应出现大盘入口。
+	if strings.Contains(body, "调用大盘") {
+		t.Error("未启用 usage 时不应展示大盘导航")
 	}
 	if !strings.Contains(body, `id="keycount">0</span>/2`) {
 		t.Errorf("主页应显示 Key 用量 0/2")
 	}
-	for _, unwanted := range []string{"anonymous", "有效期"} {
-		if strings.Contains(body, unwanted) {
-			t.Errorf("未启用的方式不应展示 %q", unwanted)
-		}
+	if strings.Contains(body, "anonymous") {
+		t.Error("未启用匿名时不应展示")
 	}
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Errorf("content-type = %q", ct)
@@ -169,7 +172,7 @@ func TestConsoleAllowedUsers(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	auth := &Auth{ZTSecret: testZTSecret, APIKeys: store}
-	console := NewConsole(auth, store, nil, AllowedUsers([]string{"alice"}))
+	console := NewConsole(Config{Auth: auth, Store: store, Allowed: AllowedUsers([]string{"alice"})})
 	r := jin.New()
 	r.POST("/console/api/keys", console.Create)
 
@@ -180,5 +183,52 @@ func TestConsoleAllowedUsers(t *testing.T) {
 	bob := ztJWT(t, testZTSecret, mapClaims("bob@baidu.com"))
 	if rec := doJSON(t, r, http.MethodPost, "/console/api/keys", bob, `{}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("不在白名单的用户应 403，得到 %d", rec.Code)
+	}
+}
+
+func TestConsoleStatsOnlyForDashboardUsers(t *testing.T) {
+	auth := &Auth{Tokens: map[string]string{"static": "script"}, ZTSecret: testZTSecret}
+	store, err := apikey.Open(apikey.Config{Path: filepath.Join(t.TempDir(), "keys2.db"), MaxPerUser: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	us, err := usage.Open(usage.Config{Path: filepath.Join(t.TempDir(), "usage.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = us.Close() })
+	us.Record("alice@baidu.com", "ping", "apikey")
+	us.Record("alice", "account-risk-query", "oauth")
+	us.Flush()
+
+	console := NewConsole(Config{Auth: auth, Store: store, Usage: us, UsageUsers: []string{"alice", "qianyicheng"}})
+	r := jin.New()
+	r.GET("/console", console.Home)
+	r.GET("/console/api/stats", console.Stats)
+
+	alice := ztJWT(t, testZTSecret, mapClaims("alice@baidu.com"))
+	rec := doJSON(t, r, http.MethodGet, "/console/api/stats", alice, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stats = %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"user":"alice"`, `"tool":"ping"`, `"today":2`, `"qianyicheng"`, `"method":"apikey"`, `"top"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("stats missing %q: %s", want, body)
+		}
+	}
+	bob := ztJWT(t, testZTSecret, mapClaims("bob@baidu.com"))
+	if rec := doJSON(t, r, http.MethodGet, "/console/api/stats", bob, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-dashboard user should be 403, got %d", rec.Code)
+	}
+	if rec := doJSON(t, r, http.MethodGet, "/console/api/stats", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous should be 401, got %d", rec.Code)
+	}
+	if rec := doJSON(t, r, http.MethodGet, "/console", bob, ""); strings.Contains(rec.Body.String(), "CanViewStats") {
+		t.Error("bob should not get stats panel")
+	}
+	if rec := doJSON(t, r, http.MethodGet, "/console", alice, ""); !strings.Contains(rec.Body.String(), "panel-stats") {
+		t.Error("alice should get stats panel")
 	}
 }

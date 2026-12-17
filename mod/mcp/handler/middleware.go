@@ -137,25 +137,40 @@ func (a *Auth) User(authHeader, ztHeader string) (string, bool) {
 	return a.UserContext(context.Background(), authHeader, ztHeader)
 }
 
+// 鉴权方式标识，用于调用统计区分 API Key / OAuth / Zero Trust / 静态 token。
+const (
+	AuthMethodAPIKey    = "apikey"
+	AuthMethodOAuth     = "oauth"
+	AuthMethodZT        = "zt"
+	AuthMethodStatic    = "static"
+	AuthMethodAnonymous = "anonymous"
+)
+
 // UserContext 返回调用者用户名：优先使用 Zero Trust 网关身份（验签通过时），
 // 其次为 OAuth access token，再次为 Authorization 头的静态 token 或自助 API Key，最后在 AllowAnonymous 时返回 anonymous。
 func (a *Auth) UserContext(ctx context.Context, authHeader, ztHeader string) (string, bool) {
+	user, _, ok := a.UserMethod(ctx, authHeader, ztHeader)
+	return user, ok
+}
+
+// UserMethod 与 UserContext 相同，但额外返回命中的鉴权方式（apikey / oauth / zt / static / anonymous）。
+func (a *Auth) UserMethod(ctx context.Context, authHeader, ztHeader string) (string, string, bool) {
 	if user, ok := a.ztUsername(ztHeader); ok {
-		return user, true
+		return user, AuthMethodZT, true
 	}
 	if user, ok := a.oauthUsername(authHeader); ok {
-		return user, true
+		return user, AuthMethodOAuth, true
 	}
 	if user, ok := a.Lookup(authHeader); ok {
-		return user, true
+		return user, AuthMethodStatic, true
 	}
 	if user, ok := a.apiKeyUser(ctx, authHeader); ok {
-		return user, true
+		return user, AuthMethodAPIKey, true
 	}
 	if a.AllowAnonymous {
-		return "anonymous", true
+		return "anonymous", AuthMethodAnonymous, true
 	}
-	return "", false
+	return "", "", false
 }
 
 // apiKeyUser 校验自助签发的 API Key（Authorization: sk-…），返回其所属用户名。
@@ -196,8 +211,15 @@ func (a *Auth) HTTPMiddleware() jin.HandlerFunc {
 	}
 }
 
+// UsageRecorder 记录一次工具调用（用户 + 工具名 + 鉴权方式），用于控制台调用大盘。
+// 只记录调用事实，不记录查询目标与返回内容。
+type UsageRecorder interface {
+	Record(user, tool, method string)
+}
+
 // MiddlewareChain 做认证与调用日志，并把用户名、日志器放入 ctx（User / Logger 取用）。
-func MiddlewareChain(log *zap.SugaredLogger, auth *Auth) mcp.Middleware {
+// usage 为 nil 时不统计调用次数。
+func MiddlewareChain(log *zap.SugaredLogger, auth *Auth, usage UsageRecorder) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			var header, ztHeader string
@@ -205,7 +227,7 @@ func MiddlewareChain(log *zap.SugaredLogger, auth *Auth) mcp.Middleware {
 				header = extra.Header.Get("Authorization")
 				ztHeader = extra.Header.Get("X-Zt-Authorization")
 			}
-			user, ok := auth.UserContext(ctx, header, ztHeader)
+			user, authMethod, ok := auth.UserMethod(ctx, header, ztHeader)
 			if !ok {
 				log.Warnw("mcp request unauthorized", "method", method)
 				return nil, ErrUnauthorized
@@ -219,6 +241,9 @@ func MiddlewareChain(log *zap.SugaredLogger, auth *Auth) mcp.Middleware {
 				// 一次工具调用是一个流控作用域：其中的数据源请求在自己的队列里排队，多个调用之间轮转分配名额。
 				ctx = api.WithFlowScope(ctx)
 				logger.Infow("mcp tool calling", "tool_name", ctr.Params.Name, "args", string(ctr.Params.Arguments))
+				if usage != nil {
+					usage.Record(user, ctr.Params.Name, authMethod)
+				}
 			}
 
 			start := time.Now()

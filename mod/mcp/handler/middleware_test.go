@@ -54,7 +54,7 @@ func TestMiddlewareAuth(t *testing.T) {
 		gotUser = User(ctx)
 		return &mcp.CallToolResult{Content: nil}, nil
 	}
-	mw := MiddlewareChain(zap.NewNop().Sugar(), auth)(next)
+	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil)(next)
 
 	if _, err := mw(context.Background(), "tools/call", callToolReq("", `{}`)); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("missing token: %v", err)
@@ -166,7 +166,7 @@ func TestMiddlewareZTAuth(t *testing.T) {
 		gotUser = User(ctx)
 		return &mcp.CallToolResult{Content: nil}, nil
 	}
-	mw := MiddlewareChain(zap.NewNop().Sugar(), auth)(next)
+	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil)(next)
 
 	valid := ztJWT(t, testZTSecret, jwt.MapClaims{
 		"iss": "zt", "username": "bob", "exp": time.Now().Add(time.Hour).Unix(),

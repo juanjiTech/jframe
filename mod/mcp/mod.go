@@ -3,13 +3,16 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/juanjiTech/jframe/core/kernel"
 	"github.com/juanjiTech/jframe/mod/mcp/apikey"
 	"github.com/juanjiTech/jframe/mod/mcp/handler"
+	"github.com/juanjiTech/jframe/mod/mcp/usage"
 	"github.com/juanjiTech/jframe/mod/secRiskDatasource/api"
 	"github.com/juanjiTech/jin"
 	"github.com/juanjiTech/jin/render"
@@ -30,6 +33,7 @@ type Mod struct {
 	auth                       *handler.Auth
 	ds                         *api.Datasource
 	keyStore                   *apikey.Store
+	usageStore                 *usage.Store
 }
 
 // Config 为模块配置，对应 config.yaml 中的 mcp 段。
@@ -56,6 +60,16 @@ type Config struct {
 		// AllowedUsers 为空时所有已认证用户都可创建 Key；否则只有列出的用户名（ZT claim 中的用户名）可以创建。
 		AllowedUsers []string `yaml:"allowedUsers" mapstructure:"allowedUsers"`
 	} `yaml:"apiKeys" mapstructure:"apiKeys"`
+
+	// Usage 为调用统计（控制台“调用大盘”）的配置。
+	Usage struct {
+		// Enabled 为 true 时记录工具调用次数并注册 /console/api/stats。
+		Enabled bool `yaml:"enabled" mapstructure:"enabled"`
+		// Path 为 SQLite 文件路径，默认 config/usage.db。
+		Path string `yaml:"path" mapstructure:"path"`
+		// DashboardUsers 为大盘展示的用户；只有这些用户能查看大盘。
+		DashboardUsers []string `yaml:"dashboardUsers" mapstructure:"dashboardUsers"`
+	} `yaml:"usage" mapstructure:"usage"`
 }
 
 // Name 返回模块名，必须唯一且不可更改
@@ -100,6 +114,14 @@ func (m *Mod) Load(h *kernel.Hub) error {
 	}
 
 	log := h.Log.Named("mcp")
+	if m.config.Usage.Enabled {
+		us, err := usage.Open(usage.Config{Path: m.config.Usage.Path})
+		if err != nil {
+			return err
+		}
+		m.usageStore = us
+		log.Infow("usage stats enabled", "path", m.config.Usage.Path, "dashboard_users", m.config.Usage.DashboardUsers)
+	}
 	if m.config.APIKeys.Enabled {
 		store, err := apikey.Open(apikey.Config{
 			Path:       m.config.APIKeys.Path,
@@ -110,12 +132,15 @@ func (m *Mod) Load(h *kernel.Hub) error {
 		}
 		m.keyStore = store
 		m.auth.APIKeys = store
-		console := handler.NewConsole(m.auth, store, log, handler.AllowedUsers(m.config.APIKeys.AllowedUsers))
+		console := handler.NewConsole(handler.Config{Auth: m.auth, Store: store, Log: log, Allowed: handler.AllowedUsers(m.config.APIKeys.AllowedUsers), Usage: m.usageStore, UsageUsers: m.config.Usage.DashboardUsers})
 		http.GET("/", console.Home)
 		http.GET("/console", console.Home)
 		http.GET("/console/api/keys", console.List)
 		http.POST("/console/api/keys", console.Create)
 		http.POST("/console/api/keys/:id/revoke", console.Revoke)
+		if m.usageStore != nil {
+			http.GET("/console/api/stats", console.Stats)
+		}
 		log.Infow("self-service API keys enabled", "path", m.config.APIKeys.Path, "max_per_user", store.MaxPerUser())
 	}
 	if m.config.OAuth.Enabled {
@@ -134,11 +159,23 @@ func (m *Mod) Load(h *kernel.Hub) error {
 		http.POST("/oauth/token", oauth.Token)
 		log.Infow("MCP OAuth enabled", "issuer", m.config.OAuth.Issuer, "resource", m.config.OAuth.Issuer+"/ai/mcp")
 	}
-	m.server.AddReceivingMiddleware(handler.MiddlewareChain(log, m.auth))
+	m.server.AddReceivingMiddleware(handler.MiddlewareChain(log, m.auth, m.usageStore))
 	LoadTool(m.server, &MCPToolDependency{DS: ds, Log: log})
 
 	http.Any("/ai/mcp", m.auth.HTTPMiddleware(), newStreamableHTTPHandler(m.server).ServeHTTP)
 	http.GET("/ai/mcp/status", m.status)
+	return nil
+}
+
+// Stop 关闭 SQLite 存储：调用统计会先把内存中的计数落库。
+func (m *Mod) Stop(wg *sync.WaitGroup, _ context.Context) error {
+	defer wg.Done()
+	if m.usageStore != nil {
+		_ = m.usageStore.Close()
+	}
+	if m.keyStore != nil {
+		_ = m.keyStore.Close()
+	}
 	return nil
 }
 
