@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt"
 	"github.com/juanjiTech/jframe/mod/mcp/apikey"
@@ -234,5 +235,32 @@ func TestConsoleStatsOnlyForDashboardUsers(t *testing.T) {
 	}
 	if rec := doJSON(t, r, http.MethodGet, "/console", alice, ""); !strings.Contains(rec.Body.String(), "panel-stats") {
 		t.Error("alice should get stats panel")
+	}
+}
+
+func TestConsoleShowsRateLimitNotice(t *testing.T) {
+	store, err := apikey.Open(apikey.Config{Path: filepath.Join(t.TempDir(), "keys3.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	auth := &Auth{Tokens: map[string]string{"static": "script"}, ZTSecret: testZTSecret, APIKeys: store}
+	// 未启用限流时不展示说明。
+	off := NewConsole(Config{Auth: auth, Store: store})
+	r := jin.New()
+	r.GET("/console", off.Home)
+	zt := ztJWT(t, testZTSecret, mapClaims("alice@baidu.com"))
+	if body := doJSON(t, r, http.MethodGet, "/console", zt, "").Body.String(); strings.Contains(body, "调用频率限制") {
+		t.Error("rate limit notice should be hidden when disabled")
+	}
+	// 启用时展示间隔与联系人。
+	on := NewConsole(Config{Auth: auth, Store: store, RateLimit: 5 * time.Second})
+	r2 := jin.New()
+	r2.GET("/console", on.Home)
+	body := doJSON(t, r2, http.MethodGet, "/console", zt, "").Body.String()
+	for _, want := range []string{"调用频率限制", "每个用户每 5 秒 1 次", RateLimitContact, "ping</code> 除外"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("console missing %q", want)
+		}
 	}
 }

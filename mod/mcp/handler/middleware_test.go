@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func TestMiddlewareAuth(t *testing.T) {
 		gotUser = User(ctx)
 		return &mcp.CallToolResult{Content: nil}, nil
 	}
-	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil)(next)
+	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil, nil)(next)
 
 	if _, err := mw(context.Background(), "tools/call", callToolReq("", `{}`)); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("missing token: %v", err)
@@ -166,7 +167,7 @@ func TestMiddlewareZTAuth(t *testing.T) {
 		gotUser = User(ctx)
 		return &mcp.CallToolResult{Content: nil}, nil
 	}
-	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil)(next)
+	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil, nil)(next)
 
 	valid := ztJWT(t, testZTSecret, jwt.MapClaims{
 		"iss": "zt", "username": "bob", "exp": time.Now().Add(time.Hour).Unix(),
@@ -192,5 +193,67 @@ func TestMiddlewareZTAuth(t *testing.T) {
 	})
 	if _, err := mw(context.Background(), "tools/call", extCallToolReq("", anonymous, `{}`)); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("anonymous zt without username: %v", err)
+	}
+}
+
+func TestRateLimiterPerUser(t *testing.T) {
+	rl := NewRateLimiter(5 * time.Second)
+	now := time.Now()
+	if wait, ok := rl.Allow("alice", now); !ok {
+		t.Fatalf("first call should pass, wait=%v", wait)
+	}
+	if wait, ok := rl.Allow("alice", now.Add(4*time.Second)); ok || wait <= 0 {
+		t.Fatalf("second call within interval should be rejected, wait=%v ok=%v", wait, ok)
+	}
+	// 其他用户不受影响。
+	if _, ok := rl.Allow("bob", now.Add(time.Second)); !ok {
+		t.Fatal("other users should not be limited")
+	}
+	// 间隔结束后恢复。
+	if _, ok := rl.Allow("alice", now.Add(5*time.Second)); !ok {
+		t.Fatal("call after interval should pass")
+	}
+	// 禁止时提示里带联系人。
+	msg := RateLimitMessage(5*time.Second, 3*time.Second)
+	if !strings.Contains(msg, "5 秒") || !strings.Contains(msg, RateLimitContact) || !strings.Contains(msg, "3 秒") {
+		t.Fatalf("unexpected message: %s", msg)
+	}
+	if RateLimitLabel(0) != "" || RateLimitLabel(5*time.Second) != "每个用户每 5 秒 1 次" {
+		t.Fatalf("unexpected label: %q / %q", RateLimitLabel(0), RateLimitLabel(5*time.Second))
+	}
+}
+
+func TestMiddlewareRateLimitExemptsPing(t *testing.T) {
+	auth := &Auth{Tokens: map[string]string{"tok-1": "alice"}}
+	name := "account-risk-query"
+	next := func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		return &mcp.CallToolResult{}, nil
+	}
+	mw := MiddlewareChain(zap.NewNop().Sugar(), auth, nil, NewRateLimiter(5*time.Second))(next)
+	req := func(tool string) *mcp.CallToolRequest {
+		return &mcp.CallToolRequest{
+			Params: &mcp.CallToolParamsRaw{Name: tool, Arguments: json.RawMessage(`{}`)},
+			Extra:  &mcp.RequestExtra{Header: http.Header{"Authorization": []string{"tok-1"}}},
+		}
+	}
+	if _, err := mw(context.Background(), "tools/call", req(name)); err != nil {
+		t.Fatalf("first business call: %v", err)
+	}
+	res, err := mw(context.Background(), "tools/call", req(name))
+	if err != nil {
+		t.Fatalf("second call should return tool result, err=%v", err)
+	}
+	ctr, ok := res.(*mcp.CallToolResult)
+	if !ok || !ctr.IsError || len(ctr.Content) == 0 {
+		t.Fatalf("second call should be rate limited, got %#v", res)
+	}
+	if text, ok := ctr.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, RateLimitContact) {
+		t.Fatalf("rate limited message missing contact: %#v", ctr.Content[0])
+	}
+	// ping 不受限制，可连续调用。
+	for i := 0; i < 3; i++ {
+		if _, err := mw(context.Background(), "tools/call", req(PingToolName)); err != nil {
+			t.Fatalf("ping call %d: %v", i, err)
+		}
 	}
 }

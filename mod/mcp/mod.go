@@ -34,6 +34,7 @@ type Mod struct {
 	ds                         *api.Datasource
 	keyStore                   *apikey.Store
 	usageStore                 *usage.Store
+	limiter                    *handler.RateLimiter
 }
 
 // Config 为模块配置，对应 config.yaml 中的 mcp 段。
@@ -114,6 +115,9 @@ func (m *Mod) Load(h *kernel.Hub) error {
 	}
 
 	log := h.Log.Named("mcp")
+	// 全局频率控制：所有用户统一的单用户间隔（默认 5 秒），只有 ping 不受限。
+	m.limiter = handler.NewRateLimiter(handler.DefaultRateLimitInterval)
+	log.Infow("per-user rate limit enabled", "interval", m.limiter.Interval().String(), "exempt_tools", handler.PingToolName)
 	if m.config.Usage.Enabled {
 		us, err := usage.Open(usage.Config{Path: m.config.Usage.Path})
 		if err != nil {
@@ -132,7 +136,7 @@ func (m *Mod) Load(h *kernel.Hub) error {
 		}
 		m.keyStore = store
 		m.auth.APIKeys = store
-		console := handler.NewConsole(handler.Config{Auth: m.auth, Store: store, Log: log, Allowed: handler.AllowedUsers(m.config.APIKeys.AllowedUsers), Usage: m.usageStore, UsageUsers: m.config.Usage.DashboardUsers})
+		console := handler.NewConsole(handler.Config{Auth: m.auth, Store: store, Log: log, Allowed: handler.AllowedUsers(m.config.APIKeys.AllowedUsers), Usage: m.usageStore, UsageUsers: m.config.Usage.DashboardUsers, RateLimit: m.limiter.Interval()})
 		http.GET("/", console.Home)
 		http.GET("/console", console.Home)
 		http.GET("/console/api/keys", console.List)
@@ -159,7 +163,7 @@ func (m *Mod) Load(h *kernel.Hub) error {
 		http.POST("/oauth/token", oauth.Token)
 		log.Infow("MCP OAuth enabled", "issuer", m.config.OAuth.Issuer, "resource", m.config.OAuth.Issuer+"/ai/mcp")
 	}
-	m.server.AddReceivingMiddleware(handler.MiddlewareChain(log, m.auth, m.usageStore))
+	m.server.AddReceivingMiddleware(handler.MiddlewareChain(log, m.auth, m.usageStore, m.limiter))
 	LoadTool(m.server, &MCPToolDependency{DS: ds, Log: log})
 
 	http.Any("/ai/mcp", m.auth.HTTPMiddleware(), newStreamableHTTPHandler(m.server).ServeHTTP)

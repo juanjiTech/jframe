@@ -86,7 +86,16 @@ Key 与静态 token 使用同一个 `Authorization` 头，因此对客户端而�
 
 主页与管理接口依赖网关注入的 `X-Zt-Authorization`：`/` 与 `/console/api/*` 需要在 ZT 路由放行（用户身份由网关提供，服务端验签后只允许操作自己的 Key）。写操作额外要求请求头 `X-Requested-With: sec-risk-console`，避免跨站表单携带网关注入的身份发起请求。
 
-主页左侧导航分三块：**使用说明**（API Key 与 OAuth 两种方案的配置和 Ducc / Claude Code 用法）、**生成 API Key**、**调用大盘**（仅 `mcp.usage.dashboardUsers` 中的用户可见）。调用大盘按天统计**全部用户**的工具调用次数与鉴权方式（API Key / OAuth / Zero Trust / 静态 token），只记录“谁、用什么方式、调了哪个工具、多少次”，不记录查询目标与返回内容；大盘上的用户名半匿名化（保留前两位 + 稳定哈希后缀，同一账号每次一致）；统计写入异步批量落库，不影响工具调用延迟。
+主页左侧导航分三块：**使用说明**（API Key 与 OAuth 两种方案的配置、Ducc / Claude Code 用法、调用频率限制说明）、**生成 API Key**、**调用大盘**（仅 `mcp.usage.dashboardUsers` 中的用户可见）。调用大盘按天统计**全部用户**的工具调用次数与鉴权方式（API Key / OAuth / Zero Trust / 静态 token），只记录“谁、用什么方式、调了哪个工具、多少次”，不记录查询目标与返回内容；大盘上的用户名半匿名化（保留前两位 + 稳定哈希后缀，同一账号每次一致）；统计写入异步批量落库，不影响工具调用延迟。
+
+### 调用频率限制
+
+服务端对**每个用户**做全局频率控制：同一用户两次业务工具调用之间至少间隔 **5 秒**（`mod/mcp/handler/ratelimit.go` 的 `DefaultRateLimitInterval`，全服务统一，不可按用户配置）。被限流的调用直接返回工具结果 `isError: true`，内容为“调用过于频繁：单用户每 5 秒只能调用一次，请在 N 秒后重试。如需更高调用频率，请联系 huangzheng01。”，不会发起任何上游查询，也不计入调用大盘。
+
+- 只有 `ping` 不受限制，客户端可随时自检连通性。
+- 浏览器里的控制台页面（主页、Key 管理、调用大盘）不受限制。
+- 限流状态在内存中按用户名记录，重启清零；多实例部署时各实例独立计数。
+- 主页“使用说明”中展示该限制与联系人。
 
 ### 方式五：只要 skill
 
@@ -218,6 +227,6 @@ docker compose up -d                  # 宿主机 19080 → 容器 8080，挂载
 - 多个情报接口的 `level` / `score` / 类别编码（百度网址安全中心 `main/sub/grand`、昊天镜 IP 等级、联天情报、账号风险标签等级）没有编码含义表，服务原样返回数值，不做解读。
 - 昊天镜实时风险因子只确认了 `jailbreak`（越狱）、`modify_tool`（改机工具）、`inject`（注入）三种类型；“模拟器”没有确认对应的编码，未命中只能说“未命中已收录类型”。
 - 账户画像白名单接口对不在名单中的账号不返回条目，此时 `whitelist` 为 `unknown`。
-- 流程控制只限制同时在途的请求数，不限制调用频率（QPS），也不重试；上游偶发的 502 会以 `查询失败` 写入 `query_errors`。
+- 流程控制只限制同时在途的请求数，不重试；调用频率由单用户 5 秒一次的全局限流兜底（`ping` 除外）。上游偶发的 502 会以 `查询失败` 写入 `query_errors`。
 - `api.threaten_ip_uid_portrait`（玉门关风控标签）与 `api.ymg_threat_ip_info` 调研时接口不可用/签名被拒，未接入。
 - OAuth 登录依赖 Zero Trust 路由放行 `/.well-known/oauth-*`、`/oauth/register`、`/oauth/token`；`/oauth/authorize` 必须保持受 ZT 保护，否则拿不到可信用户名。

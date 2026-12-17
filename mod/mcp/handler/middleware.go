@@ -146,6 +146,9 @@ const (
 	AuthMethodAnonymous = "anonymous"
 )
 
+// PingToolName 为连通性检查工具名；ping 不参与单用户频率限制，避免客户端自检被限流。
+const PingToolName = "ping"
+
 // UserContext 返回调用者用户名：优先使用 Zero Trust 网关身份（验签通过时），
 // 其次为 OAuth access token，再次为 Authorization 头的静态 token 或自助 API Key，最后在 AllowAnonymous 时返回 anonymous。
 func (a *Auth) UserContext(ctx context.Context, authHeader, ztHeader string) (string, bool) {
@@ -217,9 +220,9 @@ type UsageRecorder interface {
 	Record(user, tool, method string)
 }
 
-// MiddlewareChain 做认证与调用日志，并把用户名、日志器放入 ctx（User / Logger 取用）。
-// usage 为 nil 时不统计调用次数。
-func MiddlewareChain(log *zap.SugaredLogger, auth *Auth, usage UsageRecorder) mcp.Middleware {
+// MiddlewareChain 做认证、限流与调用日志，并把用户名、日志器放入 ctx（User / Logger 取用）。
+// usage 为 nil 时不统计调用次数；limiter 为 nil 或不启用时不限制调用频率。
+func MiddlewareChain(log *zap.SugaredLogger, auth *Auth, usage UsageRecorder, limiter *RateLimiter) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			var header, ztHeader string
@@ -238,6 +241,18 @@ func MiddlewareChain(log *zap.SugaredLogger, auth *Auth, usage UsageRecorder) mc
 				logger = logger.With("session_id", ss.ID())
 			}
 			if ctr, ok := req.(*mcp.CallToolRequest); ok {
+				// 单用户频率限制：每个用户每 interval 只能调用一次工具，超出的直接返回提示，不占用数据源名额。
+				// ping 是连通性检查，不计入限流。
+				if limiter != nil && ctr.Params.Name != PingToolName {
+					if wait, allowed := limiter.Allow(user, time.Now()); !allowed {
+						// 不记录这次调用：被拒绝的请求没有实际查询任何数据。
+						logger.Warnw("mcp tool rate limited", "tool_name", ctr.Params.Name, "retry_after_ms", wait.Milliseconds())
+						return &mcp.CallToolResult{
+							IsError: true,
+							Content: []mcp.Content{&mcp.TextContent{Text: RateLimitMessage(limiter.Interval(), wait)}},
+						}, nil
+					}
+				}
 				// 一次工具调用是一个流控作用域：其中的数据源请求在自己的队列里排队，多个调用之间轮转分配名额。
 				ctx = api.WithFlowScope(ctx)
 				logger.Infow("mcp tool calling", "tool_name", ctr.Params.Name, "args", string(ctr.Params.Arguments))

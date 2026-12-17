@@ -27,6 +27,7 @@ type Console struct {
 	allowed    func(string) bool
 	usage      *usage.Store
 	usageUsers []string
+	rateLimit  time.Duration
 }
 
 // Config 是主页处理器的依赖；Usage 为 nil 时不展示调用大盘。
@@ -37,6 +38,7 @@ type Config struct {
 	Allowed    func(string) bool // nil 表示所有已认证用户都可以创建 Key
 	Usage      *usage.Store      // 调用统计存储
 	UsageUsers []string          // 唯一有权查看调用大盘的用户
+	RateLimit  time.Duration     // 单用户调用间隔，0 表示不展示限流说明
 }
 
 // NewConsole 创建主页处理器；Allowed 为 nil 时所有已认证用户都可以创建 Key。
@@ -52,6 +54,7 @@ func NewConsole(cfg Config) *Console {
 		allowed:    cfg.Allowed,
 		usage:      cfg.Usage,
 		usageUsers: dedupeUsers(cfg.UsageUsers),
+		rateLimit:  cfg.RateLimit,
 	}
 }
 
@@ -101,6 +104,8 @@ func (h *Console) Home(c *jin.Context) {
 		"StaticTokenCount": len(h.auth.Tokens),
 		"AllowAnonymous":   h.auth.AllowAnonymous,
 		"CanViewStats":     h.canViewStats(user),
+		"RateLimit":        RateLimitLabel(h.rateLimit),
+		"RateLimitContact": RateLimitContact,
 	}
 	c.Writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Writer.Header().Set("Cache-Control", "no-store")
@@ -450,6 +455,13 @@ input::placeholder{color:var(--muted)}
 <section id="panel-guide">
 <h1>使用说明</h1>
 <p class="muted">sec-risk 把风控数据源封装成 6 个 MCP 工具（账号 / 设备 / 号码 / IP / URL 风险 + ping），在 Ducc 或 Claude Code 中直接用自然语言调用。先选一种鉴权方式，再把服务加进客户端。</p>
+{{if .RateLimit}}
+<div class="card" style="margin:16px 0">
+<h2>调用频率限制 <span class="badge warn">全局</span></h2>
+<p>为避免上游风控服务压力过大，服务端对每个用户做了全局频率控制：<strong>{{.RateLimit}}</strong>（<code>ping</code> 除外），超出时工具直接返回“调用过于频繁”的提示，不会发起查询。</p>
+<p>确实需要更高调用频率（例如批量脚本或压测），请联系 <strong>{{.RateLimitContact}}</strong> 申请调整。</p>
+</div>
+{{end}}
 
 <div class="cards">
 <div class="card">

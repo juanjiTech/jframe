@@ -73,7 +73,8 @@ plugin/sec-risk-mcp/           Claude Code 插件：.claude-plugin/plugin.json�
 9. **测试不访问外网。** `mod/mcp/tool_test.go`、`cmd/server/modList/list_test.go`、`api/connector_test.go`、`api/sign_test.go` 使用本地假服务；`api/integration_test.go` 需要 `SUYUAN_API_KEY`，未设置时跳过。
 10. **请求日志是审计记录，不含结果。** 日志记录调用者、方法、工具名、查询目标（`args`，即 uid/号码/IP/CUID/URL）与耗时，作为“谁查了什么”的审计线索；不记录工具返回的账号/设备明细。
 11. **出站请求一律走 `doRequest`，不要绕过流程控制。** `doRequest` 先经过 `flowGate`（每个数据源 `perDatasource` 个名额，全部数据源合计 `maxConcurrency` 个）再发请求；新增上游调用必须复用它，不要直接用 `http.Client`。名额按作用域轮转，作用域由 `MiddlewareChain` 在每次 `tools/call` 时用 `api.WithFlowScope(ctx)` 创建并随 ctx 传递——handler 内部派生的 ctx 会继承，但用 `context.Background()` 重新发起的请求会落到共享作用域。排队超时返回 `api.ErrQueueTimeout`（`errors.Is` 可判断），请求不会发出，由 `RunSources` 写入 `query_errors`。按数据源名单独设限额时，键是不带 `api.` 前缀的 ID（或 `sixin_danger_user`），与 `/ai/mcp/status` 中 `flow.datasources` 的键一致。
-12. **零大小结构体不能按指针当 map 键。** `struct{}` 的所有实例地址相同（`runtime.zerobase`），`&flowScope{}` 作为 map 键会把所有调用合并成一个；`flowScope` 因此带了一个 `_ byte` 字段，不要删。
+12. **单用户 5 秒一次的全局限流在 `MiddlewareChain` 里。** `handler.RateLimiter` 按用户名记录最近一次业务工具调用时间，间隔为 `handler.DefaultRateLimitInterval`（5s，全服务统一、无配置项）；只有 `ping`（`handler.PingToolName`）豁免，被限流的调用直接返回 `CallToolResult{IsError:true}` 而不发上游请求、也不计入调用大盘。新增工具默认受限，若确需豁免需在 middleware 里显式判断。
+13. **零大小结构体不能按指针当 map 键。** `struct{}` 的所有实例地址相同（`runtime.zerobase`），`&flowScope{}` 作为 map 键会把所有调用合并成一个；`flowScope` 因此带了一个 `_ byte` 字段，不要删。
 
 ---
 
