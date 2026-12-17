@@ -59,7 +59,7 @@ mcp:
         enabled: false
         # SQLite 文件路径，默认 config/usage.db
         path: "config/usage.db"
-        # 可查看大盘且被统计的用户名（ZT claim，去掉 @ 后缀）
+        # 唯一能查看调用大盘的用户名（ZT claim，去掉 @ 后缀）；大盘统计全部用户（半匿名化）
         dashboardUsers: []
 
 secRiskDatasource:

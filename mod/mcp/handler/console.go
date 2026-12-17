@@ -36,7 +36,7 @@ type Config struct {
 	Log        *zap.SugaredLogger
 	Allowed    func(string) bool // nil 表示所有已认证用户都可以创建 Key
 	Usage      *usage.Store      // 调用统计存储
-	UsageUsers []string          // 大盘展示的用户，同时也是唯一有权查看大盘的用户
+	UsageUsers []string          // 唯一有权查看调用大盘的用户
 }
 
 // NewConsole 创建主页处理器；Allowed 为 nil 时所有已认证用户都可以创建 Key。
@@ -101,7 +101,6 @@ func (h *Console) Home(c *jin.Context) {
 		"StaticTokenCount": len(h.auth.Tokens),
 		"AllowAnonymous":   h.auth.AllowAnonymous,
 		"CanViewStats":     h.canViewStats(user),
-		"StatsUsers":       h.usageUsers,
 	}
 	c.Writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Writer.Header().Set("Cache-Control", "no-store")
@@ -222,7 +221,7 @@ func (h *Console) canCreate(user string) bool {
 	return h.allowed(user)
 }
 
-// canViewStats 只有配置在 usage.dashboardUsers 中的用户能查看大盘。
+// canViewStats 只有配置在 usage.dashboardUsers 中的用户能查看大盘；大盘本身统计全部用户。
 func (h *Console) canViewStats(user string) bool {
 	if h.usage == nil {
 		return false
@@ -248,7 +247,8 @@ func (h *Console) Stats(c *jin.Context) {
 		return
 	}
 	h.usage.Flush()
-	sum, err := h.usage.Summary(c.Request.Context(), h.usageUsers, 7, time.Now())
+	// 统计覆盖全部调用用户，输出已半匿名化；usageUsers 只决定谁有权查看。
+	sum, err := h.usage.Summary(c.Request.Context(), 7, time.Now())
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -537,7 +537,7 @@ claude mcp login sec-risk</pre>
 {{if .CanViewStats}}
 <section id="panel-stats" hidden>
 <h1>调用大盘</h1>
-<p class="muted">统计用户：{{range $i, $u := .StatsUsers}}{{if $i}}、{{end}}<strong>{{$u}}</strong>{{end}}。按天聚合工具调用次数，不记录查询目标与返回内容。</p>
+<p class="muted">按天聚合全部用户的工具调用次数与鉴权方式（按累计次数取前 200）。用户名已半匿名化（保留前两位 + 哈希后缀），同一账号每次显示一致。不记录查询目标与返回内容。</p>
 <div class="cards" id="statcards"><div class="card muted">加载中…</div></div>
 
 <h2>调用方式与高频用户</h2>

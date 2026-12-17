@@ -213,10 +213,14 @@ func TestConsoleStatsOnlyForDashboardUsers(t *testing.T) {
 		t.Fatalf("stats = %d %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"user":"alice"`, `"tool":"ping"`, `"today":2`, `"qianyicheng"`, `"method":"apikey"`, `"top"`} {
+	// 大盘统计全部用户，用户名半匿名化。
+	for _, want := range []string{`"user":"al***`, `"tool":"ping"`, `"today":2`, `"method":"apikey"`, `"top"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("stats missing %q: %s", want, body)
 		}
+	}
+	if strings.Contains(body, `"user":"alice"`) {
+		t.Error("stats leaked the plain username")
 	}
 	bob := ztJWT(t, testZTSecret, mapClaims("bob@baidu.com"))
 	if rec := doJSON(t, r, http.MethodGet, "/console/api/stats", bob, ""); rec.Code != http.StatusForbidden {

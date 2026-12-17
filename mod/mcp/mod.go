@@ -67,7 +67,7 @@ type Config struct {
 		Enabled bool `yaml:"enabled" mapstructure:"enabled"`
 		// Path 为 SQLite 文件路径，默认 config/usage.db。
 		Path string `yaml:"path" mapstructure:"path"`
-		// DashboardUsers 为大盘展示的用户；只有这些用户能查看大盘。
+		// DashboardUsers 为唯一能查看调用大盘的用户；大盘统计全部调用用户（输出半匿名化）。
 		DashboardUsers []string `yaml:"dashboardUsers" mapstructure:"dashboardUsers"`
 	} `yaml:"usage" mapstructure:"usage"`
 }

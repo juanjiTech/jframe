@@ -86,7 +86,7 @@ Key 与静态 token 使用同一个 `Authorization` 头，因此对客户端而�
 
 主页与管理接口依赖网关注入的 `X-Zt-Authorization`：`/` 与 `/console/api/*` 需要在 ZT 路由放行（用户身份由网关提供，服务端验签后只允许操作自己的 Key）。写操作额外要求请求头 `X-Requested-With: sec-risk-console`，避免跨站表单携带网关注入的身份发起请求。
 
-主页左侧导航分三块：**使用说明**（API Key 与 OAuth 两种方案的配置和 Ducc / Claude Code 用法）、**生成 API Key**、**调用大盘**（仅 `mcp.usage.dashboardUsers` 中的用户可见）。调用大盘按天统计工具调用次数与鉴权方式（API Key / OAuth / Zero Trust / 静态 token），只记录“谁、用什么方式、调了哪个工具、多少次”，不记录查询目标与返回内容；统计写入异步批量落库，不影响工具调用延迟。
+主页左侧导航分三块：**使用说明**（API Key 与 OAuth 两种方案的配置和 Ducc / Claude Code 用法）、**生成 API Key**、**调用大盘**（仅 `mcp.usage.dashboardUsers` 中的用户可见）。调用大盘按天统计**全部用户**的工具调用次数与鉴权方式（API Key / OAuth / Zero Trust / 静态 token），只记录“谁、用什么方式、调了哪个工具、多少次”，不记录查询目标与返回内容；大盘上的用户名半匿名化（保留前两位 + 稳定哈希后缀，同一账号每次一致）；统计写入异步批量落库，不影响工具调用延迟。
 
 ### 方式五：只要 skill
 
@@ -137,7 +137,7 @@ curl -s "${H[@]}" -H "Mcp-Session-Id: <session>" $BASE/ai/mcp -d '{"jsonrpc":"2.
 | `mcp.oauth.signingKey` | access token 的 HS256 签名密钥；启用时必填，`openssl rand -hex 32` 生成 |
 | `mcp.oauth.accessTokenTTLSeconds` / `codeTTLSeconds` | access token 默认 3600 秒，授权码默认 60 秒 |
 | `mcp.apiKeys.enabled` / `path` / `maxPerUser` / `allowedUsers` | 自助 API Key：主页与管理接口、SQLite 文件（默认 `config/api-keys.db`）、单用户上限（默认 10）、允许创建的用户名（空为不限制） |
-| `mcp.usage.enabled` / `path` / `dashboardUsers` | 调用统计：记录调用次数并注册 `/console/api/stats`、SQLite 文件（默认 `config/usage.db`）、可查看大盘且被统计的用户名 |
+| `mcp.usage.enabled` / `path` / `dashboardUsers` | 调用统计：记录调用次数并注册 `/console/api/stats`、SQLite 文件（默认 `config/usage.db`）、唯一有权查看大盘的用户名（大盘统计全部用户，用户名半匿名化） |
 | `secRiskDatasource.suyuanApiKey` | 溯源平台 API key（请求头 `X-Sfp-Token`），用于读取数据管理的连接配置；需要 `/datasource/info` 权限 |
 | `secRiskDatasource.suyuanBaseUrl` | 溯源平台 API 地址，默认 `http://10.11.107.218/api` |
 | `secRiskDatasource.timeoutMs` | 单个数据源请求超时，默认 10000 |

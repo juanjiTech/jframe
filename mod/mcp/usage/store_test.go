@@ -2,6 +2,7 @@ package usage
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,7 +17,7 @@ func openTestStore(t *testing.T) *Store {
 	return s
 }
 
-func TestSummaryAggregatesByUserAndTool(t *testing.T) {
+func TestSummaryAggregatesAllUsers(t *testing.T) {
 	s := openTestStore(t)
 	s.Record("alice@baidu.com", "ping", "apikey")
 	s.Record("alice", "ping", "oauth")
@@ -25,16 +26,23 @@ func TestSummaryAggregatesByUserAndTool(t *testing.T) {
 	s.Flush()
 
 	now := time.Now()
-	sum, err := s.Summary(t.Context(), []string{"alice", "carol"}, 7, now)
+	sum, err := s.Summary(t.Context(), 7, now)
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
 	if len(sum.Users) != 2 {
-		t.Fatalf("users = %d, want 2（配置顺序、无调用也返回）", len(sum.Users))
+		t.Fatalf("users = %d, want 2（全部用户按累计降序）", len(sum.Users))
 	}
 	alice := sum.Users[0]
-	if alice.User != "alice" || alice.Today != 3 || alice.Total != 3 || alice.Last7 != 3 {
+	if alice.Today != 3 || alice.Total != 3 || alice.Last7 != 3 {
 		t.Fatalf("alice = %+v", alice)
+	}
+	// 输出半匿名化：保留前两位，不出现完整用户名。
+	if alice.User == "alice" || alice.User[:2] != "al" {
+		t.Fatalf("alice user = %q, want masked", alice.User)
+	}
+	if MaskUser("alice") != alice.User {
+		t.Fatalf("mask mismatch: %q vs %q", MaskUser("alice"), alice.User)
 	}
 	if len(alice.Tools) != 2 || alice.Tools[0].Tool != "ping" || alice.Tools[0].Count != 2 {
 		t.Fatalf("alice tools = %+v", alice.Tools)
@@ -47,23 +55,32 @@ func TestSummaryAggregatesByUserAndTool(t *testing.T) {
 		t.Fatalf("alice methods = %+v", alice.Methods)
 	}
 	// 各鉴权方式调用最多的用户。
-	if len(sum.Top) != 2 || sum.Top[0].Method != "apikey" || sum.Top[0].User != "alice" || sum.Top[0].Count != 2 || sum.Top[1].Method != "oauth" || sum.Top[1].Count != 1 {
+	if len(sum.Top) != 2 || sum.Top[0].Method != "apikey" || sum.Top[0].User != MaskUser("alice") || sum.Top[0].Count != 2 || sum.Top[1].Method != "oauth" || sum.Top[1].Count != 1 {
 		t.Fatalf("top = %+v", sum.Top)
 	}
-	carol := sum.Users[1]
-	if carol.User != "carol" || carol.Today != 0 || carol.Total != 0 {
-		t.Fatalf("carol = %+v", carol)
-	}
-	// 未列出的用户（bob）不进入合计。
-	if sum.Overall.Today != 3 || sum.Overall.Total != 3 {
+	// 全部用户都进入合计（alice 3 + bob 1）。
+	if sum.Overall.Today != 4 || sum.Overall.Total != 4 {
 		t.Fatalf("overall = %+v", sum.Overall)
 	}
-	points := sum.Daily["alice"]
+	points := sum.Daily[MaskUser("alice")]
 	if len(points) != 7 {
 		t.Fatalf("daily points = %d, want 7", len(points))
 	}
 	if points[len(points)-1].Day != now.Format(dayLayout) || points[len(points)-1].Count != 3 {
 		t.Fatalf("daily last point = %+v", points[len(points)-1])
+	}
+}
+
+func TestMaskUserIsStableAndHidesAccount(t *testing.T) {
+	a := MaskUser("qianyicheng")
+	if a == "qianyicheng" || !strings.HasPrefix(a, "qi***") || a != MaskUser("qianyicheng") {
+		t.Fatalf("mask = %q", a)
+	}
+	if MaskUser("huangzheng01") == a {
+		t.Fatal("不同用户不应得到相同结果")
+	}
+	if MaskUser("") != "" {
+		t.Fatal("空用户应返回空串")
 	}
 }
 
@@ -79,13 +96,13 @@ func TestRecordIsSafeAfterClose(t *testing.T) {
 	}
 }
 
-func TestSummaryWithoutUsers(t *testing.T) {
+func TestSummaryWithoutData(t *testing.T) {
 	s := openTestStore(t)
-	sum, err := s.Summary(t.Context(), nil, 7, time.Now())
+	sum, err := s.Summary(t.Context(), 7, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(sum.Users) != 0 || sum.Overall.Total != 0 {
-		t.Fatalf("空用户列表应返回空大盘：%+v", sum)
+		t.Fatalf("空库应返回空大盘：%+v", sum)
 	}
 }

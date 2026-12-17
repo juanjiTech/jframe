@@ -4,6 +4,8 @@ package usage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +33,8 @@ const (
 	dayLayout = "2006-01-02"
 	// retentionDays 为查询窗口上限（大盘只展示最近 7 天，但保留全量累计）。
 	retentionDays = 7
+	// maxUsers 为“统计全部用户”模式下最多返回的用户数，按累计次数取前 N。
+	maxUsers = 200
 )
 
 // Config 是调用统计存储的配置。
@@ -253,6 +257,24 @@ func (s *Store) write(batch map[aggKey]*aggValue) error {
 	})
 }
 
+// MaskUser 返回半匿名化的用户名：保留前 2 个字符，其余用稳定哈希后缀代替。
+// 同一个用户名总是得到同一个结果，既能区分用户，又不在大盘上直接暴露账号。
+func MaskUser(user string) string {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(user))
+	suffix := hex.EncodeToString(sum[:])[:4]
+	prefix := []rune(user)
+	if len(prefix) > 2 {
+		prefix = prefix[:2]
+	} else {
+		prefix = prefix[:1]
+	}
+	return string(prefix) + "***" + suffix
+}
+
 // ToolStat 是某个工具在统计窗口内的调用次数。
 type ToolStat struct {
 	Tool  string `json:"tool"`
@@ -308,46 +330,35 @@ type Summary struct {
 // 鉴权方式标识，与 handler.Auth.UserMethod 返回值一致。
 var methodOrder = []string{"apikey", "oauth", "zt", "static"}
 
-// Summary 汇总指定用户的调用情况；days 为大盘展示窗口（1..retentionDays），默认 7。
-// 用户不在列表中的行不会出现在结果里。
-func (s *Store) Summary(ctx context.Context, users []string, days int, now time.Time) (Summary, error) {
+// Summary 汇总全部调用用户的调用情况；days 为大盘展示窗口（1..retentionDays），默认 7。
+// 输出中的用户名已半匿名化（见 MaskUser），按累计次数降序、最多 maxUsers 个。
+func (s *Store) Summary(ctx context.Context, days int, now time.Time) (Summary, error) {
 	if days <= 0 || days > retentionDays {
 		days = retentionDays
 	}
-	if len(users) == 0 {
-		return Summary{Daily: map[string][]DailyPoint{}, GeneratedAt: now.Format("2006-01-02 15:04")}, nil
-	}
-	var rows []Daily
-	if err := s.db.WithContext(ctx).
-		Where("username IN ?", users).
-		Find(&rows).Error; err != nil {
-		return Summary{}, err
-	}
-
 	today := now.Format(dayLayout)
 	windowStart := now.AddDate(0, 0, -(days - 1)).Format(dayLayout)
 
-	// 按配置顺序去重；没有调用的用户也返回 0，前端布局才不会跳。
-	order := make([]string, 0, len(users))
-	index := make(map[string]*UserStat, len(users))
-	perUserTools := make(map[string]map[string]int64, len(users))
-	perUserDay := make(map[string]map[string]int64, len(users))
-	perUserMethod := make(map[string]map[string]int64, len(users))
-	perUserLast := make(map[string]time.Time, len(users))
-	for _, u := range users {
-		u = strings.TrimSpace(u)
-		if u == "" {
-			continue
-		}
-		if _, ok := index[u]; ok {
-			continue
-		}
+	var rows []Daily
+	if err := s.db.WithContext(ctx).Find(&rows).Error; err != nil {
+		return Summary{}, err
+	}
+
+	order := make([]string, 0, len(rows))
+	index := make(map[string]*UserStat, len(rows))
+	perUserTools := make(map[string]map[string]int64, len(rows))
+	perUserDay := make(map[string]map[string]int64, len(rows))
+	perUserMethod := make(map[string]map[string]int64, len(rows))
+	perUserLast := make(map[string]time.Time, len(rows))
+	addUser := func(u string) *UserStat {
 		order = append(order, u)
-		index[u] = &UserStat{User: u, Tools: []ToolStat{}}
+		st := &UserStat{User: u, Tools: []ToolStat{}}
+		index[u] = st
 		perUserTools[u] = make(map[string]int64)
 		perUserDay[u] = make(map[string]int64)
 		perUserMethod[u] = make(map[string]int64)
 		perUserLast[u] = time.Time{}
+		return st
 	}
 	stats := make([]UserStat, 0, len(order))
 
@@ -355,7 +366,7 @@ func (s *Store) Summary(ctx context.Context, users []string, days int, now time.
 	for _, r := range rows {
 		u, ok := index[r.Username]
 		if !ok {
-			continue
+			u = addUser(r.Username)
 		}
 		if r.Day == today {
 			u.Today += r.Count
@@ -373,6 +384,33 @@ func (s *Store) Summary(ctx context.Context, users []string, days int, now time.
 		if r.LastAt.After(perUserLast[r.Username]) {
 			perUserLast[r.Username] = r.LastAt
 		}
+	}
+
+	// 按累计次数降序，避免列表过长时把活跃用户挤掉。
+	sort.Slice(order, func(i, j int) bool {
+		if index[order[i]].Total != index[order[j]].Total {
+			return index[order[i]].Total > index[order[j]].Total
+		}
+		return order[i] < order[j]
+	})
+	if len(order) > maxUsers {
+		order = order[:maxUsers]
+	}
+
+	// 输出用户名统一半匿名化；masked 同时作为 daily 的键。
+	masked := make(map[string]string, len(order))
+	used := make(map[string]struct{}, len(order))
+	for _, u := range order {
+		m := MaskUser(u)
+		for {
+			if _, clash := used[m]; !clash {
+				break
+			}
+			sum := sha256.Sum256([]byte(u + m))
+			m = m + hex.EncodeToString(sum[:])[:1]
+		}
+		used[m] = struct{}{}
+		masked[u] = m
 	}
 
 	for _, u := range order {
@@ -397,6 +435,7 @@ func (s *Store) Summary(ctx context.Context, users []string, days int, now time.
 				st.Methods = append(st.Methods, MethodStat{Method: method, Count: cnt})
 			}
 		}
+		st.User = masked[u]
 		stats = append(stats, *st)
 	}
 
@@ -407,10 +446,10 @@ func (s *Store) Summary(ctx context.Context, users []string, days int, now time.
 			day := now.AddDate(0, 0, -i).Format(dayLayout)
 			points = append(points, DailyPoint{Day: day, Count: perUserDay[u][day]})
 		}
-		daily[u] = points
+		daily[masked[u]] = points
 	}
 
-	// 每种鉴权方式下调用次数最多的用户（仅统计配置用户）。
+	// 每种鉴权方式下调用次数最多的用户。
 	top := make([]TopMethodUser, 0, len(methodOrder))
 	for _, method := range methodOrder {
 		best := TopMethodUser{Method: method}
@@ -420,6 +459,7 @@ func (s *Store) Summary(ctx context.Context, users []string, days int, now time.
 			}
 		}
 		if best.User != "" {
+			best.User = masked[best.User]
 			top = append(top, best)
 		}
 	}
